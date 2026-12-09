@@ -1,0 +1,1 @@
+"""PaySplit FastAPI backend package."""
