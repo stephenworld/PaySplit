@@ -1,10 +1,12 @@
 import secrets
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
-from ..config import PAYSPLIT_ENV
+from .. import config
 from ..database import db_session
 from ..helpers import (
     consume_otp,
+    dispatch_otp_email,
+    ensure_email_service_ready,
     issue_otp,
     seed_new_user_records,
     serialize_user,
@@ -31,7 +33,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 def _set_auth_cookie(response: Response, token: str, remember: bool = False) -> None:
     max_age = 60 * 60 * 24 * (30 if remember else 1)
-    is_prod = PAYSPLIT_ENV == "production"
+    is_prod = not config.is_dev_env()
     response.set_cookie(
         key="paysplit_token",
         value=token,
@@ -45,8 +47,11 @@ def _set_auth_cookie(response: Response, token: str, remember: bool = False) -> 
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
 def signup(payload: SignupRequest):
     normalized_email = payload.email.strip().lower()
+    ensure_email_service_ready()
     now = utc_now()
     now_iso = now.isoformat()
+    created_new_user = False
+    target_user_id: int | None = None
 
     with db_session() as conn:
         existing = conn.execute(
@@ -65,6 +70,7 @@ def signup(payload: SignupRequest):
         has_password = 1 if payload.password else 0
 
         if existing:
+            target_user_id = existing["id"]
             conn.execute(
                 """
                 UPDATE users
@@ -77,7 +83,7 @@ def signup(payload: SignupRequest):
                     password_hash,
                     has_password,
                     now.strftime("%d.%m.%Y"),
-                    existing["id"],
+                    target_user_id,
                 ),
             )
         else:
@@ -103,16 +109,38 @@ def signup(payload: SignupRequest):
                     now_iso,
                 ),
             )
-            seed_new_user_records(conn, cursor.lastrowid)
+            created_new_user = True
+            target_user_id = cursor.lastrowid
+            seed_new_user_records(conn, target_user_id)
 
         otp_code = issue_otp(conn, normalized_email, "signup")
+
+    try:
+        dispatch_otp_email(
+            to_email=normalized_email,
+            otp_code=otp_code,
+            purpose="signup",
+            recipient_name=payload.first_name.strip(),
+        )
+    except HTTPException:
+        with db_session() as conn:
+            conn.execute(
+                "UPDATE otp_codes SET used = 1 WHERE email = ? AND purpose = 'signup' AND code = ?",
+                (normalized_email, otp_code),
+            )
+            if created_new_user and target_user_id is not None:
+                conn.execute(
+                    "DELETE FROM users WHERE id = ? AND is_verified = 0",
+                    (target_user_id,),
+                )
+        raise
 
     response = {
         "message": "Verification code sent.",
         "requiresVerification": True,
         "email": normalized_email,
     }
-    if PAYSPLIT_ENV == "development":
+    if config.is_dev_env():
         response["devOtp"] = otp_code
     return response
 
@@ -160,7 +188,7 @@ def resend_otp(payload: ResendOtpRequest):
     normalized_email = payload.email.strip().lower()
     with db_session() as conn:
         user_row = conn.execute(
-            "SELECT id FROM users WHERE email = ?",
+            "SELECT id, first_name FROM users WHERE email = ?",
             (normalized_email,),
         ).fetchone()
         if not user_row:
@@ -169,9 +197,17 @@ def resend_otp(payload: ResendOtpRequest):
                 detail="Account not found.",
             )
         otp_code = issue_otp(conn, normalized_email, payload.purpose)
+        recipient_name = user_row["first_name"] or ""
+
+    dispatch_otp_email(
+        to_email=normalized_email,
+        otp_code=otp_code,
+        purpose=payload.purpose,
+        recipient_name=recipient_name,
+    )
 
     res = {"message": "A new verification code has been sent."}
-    if PAYSPLIT_ENV == "development":
+    if config.is_dev_env():
         res["devOtp"] = otp_code
     return res
 
@@ -209,19 +245,30 @@ def login(payload: LoginRequest, response: Response):
 @router.post("/forgot-password")
 def forgot_password(payload: ForgotPasswordRequest):
     normalized_email = payload.email.strip().lower()
+    ensure_email_service_ready()
     dev_otp = None
+    recipient_name = ""
     with db_session() as conn:
         user_row = conn.execute(
-            "SELECT id FROM users WHERE email = ?",
+            "SELECT id, first_name FROM users WHERE email = ?",
             (normalized_email,),
         ).fetchone()
         if user_row:
+            recipient_name = user_row["first_name"] or ""
             dev_otp = issue_otp(conn, normalized_email, "reset")
+
+    if dev_otp:
+        dispatch_otp_email(
+            to_email=normalized_email,
+            otp_code=dev_otp,
+            purpose="reset",
+            recipient_name=recipient_name,
+        )
 
     res = {
         "message": "If an account exists for this email, reset instructions have been sent.",
     }
-    if PAYSPLIT_ENV == "development" and dev_otp:
+    if config.is_dev_env() and dev_otp:
         res["devOtp"] = dev_otp
     return res
 

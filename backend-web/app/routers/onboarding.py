@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from ..config import PAYSPLIT_ENV
+from .. import config
 from ..database import db_session
 from ..helpers import (
     consume_otp,
+    dispatch_otp_email,
     generate_account_number,
     issue_otp,
     serialize_user,
@@ -82,8 +83,15 @@ def initiate_identity_verification(
         )
         otp_code = issue_otp(conn, current_user["email"], "kyc")
 
-    res = {"message": "Verification OTP sent to your registered phone."}
-    if PAYSPLIT_ENV == "development":
+    dispatch_otp_email(
+        to_email=current_user["email"],
+        otp_code=otp_code,
+        purpose="kyc",
+        recipient_name=current_user["first_name"] or "",
+    )
+
+    res = {"message": "Verification OTP sent to your registered email."}
+    if config.is_dev_env():
         res["devOtp"] = otp_code
     return res
 

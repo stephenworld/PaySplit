@@ -1,10 +1,17 @@
 from datetime import datetime, timedelta, timezone
 import secrets
 import sqlite3
+from fastapi import HTTPException
 
-from .config import PAYSPLIT_ENV
+from . import config
 from .database import DEFAULT_NOTIFICATION_PREFS
 from .security import generate_otp_code
+from .services.email_service import (
+    EmailDeliveryError,
+    logger as email_logger,
+    send_otp_email,
+    validate_email_config,
+)
 
 RULE_COLORS = [
     "#33A7F5",
@@ -217,9 +224,48 @@ def issue_otp(conn: sqlite3.Connection, email: str, purpose: str) -> str:
             now.isoformat(),
         ),
     )
-    if PAYSPLIT_ENV == "development":
+    if config.is_dev_env():
         print(f"[PaySplit DEV OTP] purpose={purpose} email={email} code={code}")
     return code
+
+
+def ensure_email_service_ready() -> None:
+    """Fail fast in non-dev environments if Brevo email configuration is invalid."""
+    if config.is_dev_env():
+        return
+    issues = validate_email_config()
+    if issues:
+        email_logger.error(
+            "Brevo email service misconfigured in %s: %s",
+            config.PAYSPLIT_ENV,
+            "; ".join(issues),
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Email verification service is not properly configured on the server.",
+        )
+
+
+def dispatch_otp_email(
+    *,
+    to_email: str,
+    otp_code: str,
+    purpose: str = "signup",
+    recipient_name: str = "",
+) -> bool:
+    """Send an OTP email and translate delivery errors into HTTPExceptions."""
+    try:
+        return send_otp_email(
+            to_email=to_email,
+            otp_code=otp_code,
+            purpose=purpose,
+            recipient_name=recipient_name,
+        )
+    except EmailDeliveryError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.detail,
+        ) from exc
 
 
 def consume_otp(
