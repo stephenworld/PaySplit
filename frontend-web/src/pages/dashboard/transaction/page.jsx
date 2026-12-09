@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
-import { Link, useOutletContext } from "react-router";
+import { useEffect, useState } from "react";
+import { Link } from "react-router";
 import TransactionDetailsDrawer from "../../../components/dashboard/transactions/TransactionDetailsDrawer";
+import { transactionsService } from "../../../services/transactionsService";
 import { formatNaira } from "../dashboardData";
 
 const TYPE_FILTERS = [
@@ -57,80 +58,72 @@ function getAmountPresentation(txn) {
 }
 
 export default function Transactions() {
-  const { dashboardState } = useOutletContext();
-  const allTransactions = dashboardState.transactions;
-
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
+
+  const [items, setItems] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
   const [selectedTxn, setSelectedTxn] = useState(null);
   const [exportMessage, setExportMessage] = useState("");
 
-  const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return allTransactions.filter((txn) => {
-      const matchesType = typeFilter === "all" ? true : txn.type === typeFilter;
-      const matchesStatus =
-        statusFilter === "all" ? true : txn.status === statusFilter;
-      const matchesQuery =
-        !query ||
-        txn.reference.toLowerCase().includes(query) ||
-        txn.destination.toLowerCase().includes(query) ||
-        txn.category.toLowerCase().includes(query);
-      return matchesType && matchesStatus && matchesQuery;
-    });
-  }, [allTransactions, typeFilter, statusFilter, search]);
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError("");
+      transactionsService
+        .list({
+          search,
+          type: typeFilter,
+          status: statusFilter,
+          page: currentPage,
+          limit: PAGE_SIZE,
+        })
+        .then((res) => {
+          if (cancelled) return;
+          setItems(res?.items ?? []);
+          setTotal(res?.total ?? 0);
+          setTotalPages(res?.totalPages ?? 1);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setError(err?.message || "Failed to load transactions.");
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }, 150);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(currentPage, totalPages);
-  const paginated = filtered.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE,
-  );
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [search, typeFilter, statusFilter, currentPage]);
 
-  const handleExportCsv = (rows = filtered, filename = "paysplit-transactions.csv") => {
-    const headers = [
-      "Reference",
-      "Destination",
-      "Type",
-      "Category",
-      "Date",
-      "Status",
-      "Amount",
-    ];
-    const csvRows = [
-      headers.join(","),
-      ...rows.map((txn) =>
-        [
-          txn.reference,
-          `"${txn.destination.replace(/"/g, '""')}"`,
-          txn.destinationType,
-          txn.category,
-          `"${txn.date}"`,
-          txn.status,
-          txn.direction === "inflow" ? txn.amount : -txn.amount,
-        ].join(","),
-      ),
-    ];
-
-    const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-
-    setExportMessage(`Exported ${rows.length} transaction record${rows.length === 1 ? "" : "s"}.`);
-    window.setTimeout(() => setExportMessage(""), 3000);
+  const handleExportCsv = async () => {
+    try {
+      await transactionsService.exportCsv({
+        search,
+        type: typeFilter,
+        status: statusFilter,
+        filename: "paysplit-transactions.csv",
+      });
+      setExportMessage("Transaction statement downloaded as CSV.");
+      window.setTimeout(() => setExportMessage(""), 3000);
+    } catch (err) {
+      setError(err?.message || "Unable to export statement CSV.");
+    }
   };
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 pb-12 sm:px-6 lg:px-10">
-      {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-medium text-[#101828]">
@@ -147,7 +140,7 @@ export default function Transactions() {
 
         <button
           type="button"
-          onClick={() => handleExportCsv(filtered)}
+          onClick={handleExportCsv}
           className="inline-flex items-center gap-2 rounded-xl bg-[#33A7F5] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] cursor-pointer"
         >
           <svg
@@ -168,6 +161,15 @@ export default function Transactions() {
         </button>
       </div>
 
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs sm:text-sm text-red-700"
+        >
+          {error}
+        </div>
+      )}
+
       {exportMessage && (
         <div
           role="status"
@@ -177,7 +179,6 @@ export default function Transactions() {
         </div>
       )}
 
-      {/* Main History Table Card */}
       <section className="rounded-2xl border border-[#EAECF0] bg-white p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-sm sm:text-base font-medium text-[#101828]">
@@ -277,19 +278,28 @@ export default function Transactions() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F2F4F7] text-xs sm:text-sm">
-              {paginated.length === 0 ? (
+              {loading ? (
+                Array.from({ length: 4 }, (_, idx) => (
+                  <tr key={idx}>
+                    <td colSpan={8} className="py-3">
+                      <div className="h-8 animate-pulse rounded-lg bg-gray-100" />
+                    </td>
+                  </tr>
+                ))
+              ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center">
                     <p className="text-sm font-semibold text-[#101828]">
-                      No transactions match your filters
+                      No transactions yet
                     </p>
                     <p className="mt-1 text-xs text-[#667085]">
-                      Try clearing your search or switching transaction filters.
+                      Deposits, wallet transfers, and split payouts will appear
+                      here.
                     </p>
                   </td>
                 </tr>
               ) : (
-                paginated.map((txn) => {
+                items.map((txn) => {
                   const amountDisplay = getAmountPresentation(txn);
                   const statusClass =
                     STATUS_STYLES[txn.status] ?? STATUS_STYLES.Success;
@@ -350,14 +360,16 @@ export default function Transactions() {
 
         {/* Mobile Stacked Cards */}
         <div className="mt-4 space-y-3 md:hidden">
-          {paginated.length === 0 ? (
+          {loading ? (
+            <div className="h-24 animate-pulse rounded-xl bg-gray-100" />
+          ) : items.length === 0 ? (
             <div className="py-8 text-center">
               <p className="text-sm font-semibold text-[#101828]">
-                No transactions match your filters
+                No transactions yet
               </p>
             </div>
           ) : (
-            paginated.map((txn) => {
+            items.map((txn) => {
               const amountDisplay = getAmountPresentation(txn);
               const statusClass =
                 STATUS_STYLES[txn.status] ?? STATUS_STYLES.Success;
@@ -402,13 +414,13 @@ export default function Transactions() {
         {/* Footer & Pagination */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#F2F4F7] pt-4 text-xs text-[#667085]">
           <p>
-            Showing {paginated.length} of {filtered.length} activity entries
+            Showing {items.length} of {total} activity entries
           </p>
 
           <nav aria-label="Pagination" className="flex items-center gap-1">
             <button
               type="button"
-              disabled={safePage <= 1}
+              disabled={currentPage <= 1}
               onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
               aria-label="Previous page"
               className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#475467] transition hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed cursor-pointer"
@@ -422,9 +434,9 @@ export default function Transactions() {
                   key={pageNum}
                   type="button"
                   onClick={() => setCurrentPage(pageNum)}
-                  aria-current={pageNum === safePage ? "page" : undefined}
+                  aria-current={pageNum === currentPage ? "page" : undefined}
                   className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium transition cursor-pointer ${
-                    pageNum === safePage
+                    pageNum === currentPage
                       ? "bg-[#101828] text-white"
                       : "text-[#667085] hover:bg-gray-100"
                   }`}
@@ -436,7 +448,7 @@ export default function Transactions() {
 
             <button
               type="button"
-              disabled={safePage >= totalPages}
+              disabled={currentPage >= totalPages}
               onClick={() =>
                 setCurrentPage((prev) => Math.min(totalPages, prev + 1))
               }
@@ -452,8 +464,17 @@ export default function Transactions() {
       <TransactionDetailsDrawer
         transaction={selectedTxn}
         onClose={() => setSelectedTxn(null)}
-        onExportReceipt={(txn) => {
-          handleExportCsv([txn], `${txn.reference.toLowerCase()}.csv`);
+        onExportReceipt={async (txn) => {
+          try {
+            await transactionsService.exportCsv({
+              search: txn.reference,
+              filename: `${txn.reference.toLowerCase()}.csv`,
+            });
+            setExportMessage(`Exported receipt ${txn.reference}.`);
+            window.setTimeout(() => setExportMessage(""), 3000);
+          } catch (err) {
+            setError(err?.message || "Unable to export receipt.");
+          }
         }}
       />
     </div>

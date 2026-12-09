@@ -1,22 +1,23 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router";
-import {
-  PROFILE_WALLET_PREVIEW,
-  formatNaira,
-} from "../../../pages/dashboard/dashboardData";
+import { formatNaira } from "../../../pages/dashboard/dashboardData";
 
 const WALLET_TONES = {
-  emerald: {
+  green: {
     card: "bg-[linear-gradient(90deg,#ECFDF3_0%,#FFFFFF_100%)] border-[#D1FADF]",
     iconBg: "bg-[#16A34A] text-white",
   },
-  coral: {
+  red: {
     card: "bg-[linear-gradient(90deg,#FFF1EE_0%,#FFFFFF_100%)] border-[#FEE4E2]",
     iconBg: "bg-[#EF4444] text-white",
   },
-  violet: {
+  purple: {
     card: "bg-[linear-gradient(90deg,#F5F0FF_0%,#FFFFFF_100%)] border-[#E9D7FE]",
     iconBg: "bg-[#7C3AED] text-white",
+  },
+  blue: {
+    card: "bg-[linear-gradient(90deg,#EFF8FF_0%,#FFFFFF_100%)] border-[#D1E9FF]",
+    iconBg: "bg-[#33A7F5] text-white",
   },
 };
 
@@ -24,6 +25,7 @@ function CopyButton({ value, label }) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
+    if (!value) return;
     try {
       await navigator.clipboard?.writeText(value);
     } catch {
@@ -61,26 +63,26 @@ function CopyButton({ value, label }) {
 }
 
 /**
- * Left column of Profile & Setting: User summary, Account Details, Wallets, and Support.
+ * Left column of Profile & Setting: User summary, Account Details, live Wallets, and Support.
  */
-export default function ProfileSidebar({ user, onPhotoChange, onContactSupport }) {
+export default function ProfileSidebar({
+  user,
+  wallets = [],
+  uploadingPhoto = false,
+  onPhotoUpload,
+  onContactSupport,
+}) {
   const fileInputRef = useRef(null);
 
-  const handleFileSelected = (event) => {
+  const handleFileSelected = async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        onPhotoChange?.(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    await onPhotoUpload?.(file);
+    event.target.value = "";
   };
 
   return (
     <aside className="space-y-4">
-      {/* User Identity Card */}
       <section className="rounded-2xl border border-[#E3EFFB] bg-[linear-gradient(180deg,#EAF5FF_0%,#F6FAFF_60%,#FFFFFF_100%)] p-5">
         <div className="flex items-center gap-3.5">
           {user.avatarUrl ? (
@@ -119,29 +121,34 @@ export default function ProfileSidebar({ user, onPhotoChange, onContactSupport }
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          accept="image/png,image/jpeg,image/webp"
           onChange={handleFileSelected}
           className="hidden"
         />
         <button
           type="button"
+          disabled={uploadingPhoto}
           onClick={() => fileInputRef.current?.click()}
-          className="mt-4 w-full rounded-xl border border-[#33A7F5]/60 bg-white/70 py-2.5 text-xs sm:text-sm font-medium text-[#33A7F5] transition hover:bg-[#EFF8FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] cursor-pointer"
+          className="mt-4 w-full rounded-xl border border-[#33A7F5]/60 bg-white/70 py-2.5 text-xs sm:text-sm font-medium text-[#33A7F5] transition hover:bg-[#EFF8FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] disabled:opacity-60 cursor-pointer"
         >
-          Change profile photo
+          {uploadingPhoto ? "Uploading photo..." : "Change profile photo"}
         </button>
       </section>
 
-      {/* Account Details Card */}
       <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
         <h3 className="text-sm font-medium text-[#101828]">Account Details</h3>
         <div className="mt-3 rounded-xl border border-[#F2F4F7] bg-[#F9FAFB]/70 p-4">
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-[#667085]">Account Number:</span>
-            <CopyButton value={user.accountNumber} label="Copy Account Number" />
+            {user.accountNumber && (
+              <CopyButton
+                value={user.accountNumber}
+                label="Copy Account Number"
+              />
+            )}
           </div>
           <p className="mt-1 text-2xl font-medium tracking-tight text-[#101828]">
-            {user.accountNumber}
+            {user.accountNumber || "Pending KYC"}
           </p>
 
           <dl className="mt-3.5 space-y-2.5 text-xs">
@@ -161,48 +168,58 @@ export default function ProfileSidebar({ user, onPhotoChange, onContactSupport }
         </div>
       </section>
 
-      {/* Wallets Preview */}
       <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
         <h3 className="text-sm font-medium text-[#101828]">Wallets</h3>
-        <div className="mt-3 space-y-2.5">
-          {PROFILE_WALLET_PREVIEW.map((wallet) => {
-            const tone = WALLET_TONES[wallet.tone] ?? WALLET_TONES.emerald;
-            return (
-              <Link
-                key={wallet.id}
-                to="/dashboard/destinations"
-                className={`flex items-center justify-between rounded-xl border px-3 py-2.5 transition hover:shadow-xs ${tone.card}`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tone.iconBg}`}
-                    aria-hidden="true"
-                  >
-                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                      <rect x="3" y="6" width="18" height="13" rx="2" />
-                      <path d="M16 12h2" strokeLinecap="round" />
-                    </svg>
-                  </span>
-                  <div>
-                    <p className="text-xs font-medium text-[#101828]">
-                      {wallet.name}
-                    </p>
-                    <p className="text-[11px] text-[#667085]">
-                      {wallet.category}
-                    </p>
+        {wallets.length === 0 ? (
+          <div className="mt-3 rounded-xl border border-dashed border-[#EAECF0] p-4 text-center">
+            <p className="text-xs text-[#667085]">No wallets created yet.</p>
+            <Link
+              to="/dashboard/destinations"
+              className="mt-2 inline-block text-xs font-medium text-[#33A7F5] hover:underline"
+            >
+              Create a wallet &rarr;
+            </Link>
+          </div>
+        ) : (
+          <div className="mt-3 space-y-2.5">
+            {wallets.slice(0, 3).map((wallet) => {
+              const tone = WALLET_TONES[wallet.accent] ?? WALLET_TONES.green;
+              return (
+                <Link
+                  key={wallet.id}
+                  to="/dashboard/destinations"
+                  className={`flex items-center justify-between rounded-xl border px-3 py-2.5 transition hover:shadow-xs ${tone.card}`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tone.iconBg}`}
+                      aria-hidden="true"
+                    >
+                      <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                        <rect x="3" y="6" width="18" height="13" rx="2" />
+                        <path d="M16 12h2" strokeLinecap="round" />
+                      </svg>
+                    </span>
+                    <div>
+                      <p className="text-xs font-medium text-[#101828]">
+                        {wallet.name}
+                      </p>
+                      <p className="text-[11px] text-[#667085]">
+                        {wallet.category}
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#101828]">
-                  <span>{formatNaira(wallet.balance, { decimals: 0 })}</span>
-                  <span className="text-[#98A2B3]">&rsaquo;</span>
-                </span>
-              </Link>
-            );
-          })}
-        </div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#101828]">
+                    <span>{formatNaira(wallet.balance, { decimals: 0 })}</span>
+                    <span className="text-[#98A2B3]">&rsaquo;</span>
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        )}
       </section>
 
-      {/* Support Card */}
       <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
         <h3 className="text-sm font-medium text-[#101828]">Here to help</h3>
         <div className="mt-3 rounded-xl border border-[#F2F4F7] bg-[#F9FAFB]/70 p-3.5">

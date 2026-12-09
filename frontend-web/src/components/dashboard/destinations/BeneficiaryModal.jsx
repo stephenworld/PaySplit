@@ -1,10 +1,7 @@
 import { useEffect, useState } from "react";
 import Modal from "../../Modal";
 import { AuthAlert } from "../../auth/AuthFormFields";
-import {
-  NIGERIAN_BANKS,
-  resolveBankAccountName,
-} from "../../../pages/dashboard/dashboardData";
+import { destinationsService } from "../../../services/destinationsService";
 
 const BENEFICIARY_CATEGORIES = [
   "Emergency",
@@ -15,10 +12,11 @@ const BENEFICIARY_CATEGORIES = [
 ];
 
 /**
- * Add / Edit Recipient/Beneficiary modal with simulated 10-digit account resolution.
+ * Add / Edit Recipient/Beneficiary modal backed by live bank account resolution.
  */
 export default function BeneficiaryModal({
   isOpen,
+  banks = [],
   initialBeneficiary,
   onClose,
   onSave,
@@ -42,31 +40,44 @@ export default function BeneficiaryModal({
   const [resolvedName, setResolvedName] = useState(
     initialBeneficiary?.name ?? "",
   );
+  const [lookupError, setLookupError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     const digits = accountNumber.replace(/\D/g, "");
-    if (!bankName || digits.length !== 10) {
-      return undefined;
-    }
+    if (!bankName || digits.length !== 10) return undefined;
 
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      if (cancelled) return;
-      const name = resolveBankAccountName(bankName, digits);
-      setResolvedName(name || "");
-      setResolving(false);
-    }, 320);
+    destinationsService
+      .resolveBankAccount({ bankName, accountNumber: digits })
+      .then((res) => {
+        if (!cancelled) {
+          setResolvedName(res?.accountName || "");
+          setLookupError("");
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setResolvedName("");
+          setLookupError(
+            err?.message || "Account could not be verified for this bank.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setResolving(false);
+      });
 
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
   }, [bankName, accountNumber]);
 
   const handleAccountChange = (raw) => {
     const digits = raw.replace(/\D/g, "").slice(0, 10);
     setAccountNumber(digits);
+    setLookupError("");
     if (error) setError("");
     if (bankName && digits.length === 10) {
       setResolving(true);
@@ -79,6 +90,7 @@ export default function BeneficiaryModal({
 
   const handleBankChange = (nextBank) => {
     setBankName(nextBank);
+    setLookupError("");
     if (error) setError("");
     if (nextBank && accountNumber.length === 10) {
       setResolving(true);
@@ -89,7 +101,7 @@ export default function BeneficiaryModal({
     }
   };
 
-  const handleSubmit = (triggerRuleFlow) => {
+  const handleSubmit = async (triggerRuleFlow) => {
     if (!bankName) {
       setError("Please select a bank name.");
       return;
@@ -98,24 +110,32 @@ export default function BeneficiaryModal({
       setError("Account number must be exactly 10 digits.");
       return;
     }
-
-    const verifiedName =
-      resolvedName || resolveBankAccountName(bankName, accountNumber) || "Verified Recipient";
+    if (!resolvedName) {
+      setError(lookupError || "Please verify a valid 10-digit bank account.");
+      return;
+    }
 
     const payload = {
       id: initialBeneficiary?.id,
-      name: verifiedName,
+      name: resolvedName,
       bankName,
       accountNumber,
       category,
       narration: narration.trim(),
     };
 
-    const created = onSave?.(payload);
-    onClose?.();
-
-    if (triggerRuleFlow && onSaveAndCreateRule) {
-      onSaveAndCreateRule(created ?? payload);
+    setSubmitting(true);
+    setError("");
+    try {
+      const created = await onSave?.(payload);
+      onClose?.();
+      if (triggerRuleFlow && onSaveAndCreateRule) {
+        onSaveAndCreateRule(created ?? payload);
+      }
+    } catch (err) {
+      setError(err?.message || "Unable to save beneficiary.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -156,12 +176,13 @@ export default function BeneficiaryModal({
           </label>
           <select
             id="beneficiary-bank"
+            disabled={submitting}
             value={bankName}
             onChange={(e) => handleBankChange(e.target.value)}
             className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
           >
-            <option value="">e.g Access bank</option>
-            {NIGERIAN_BANKS.map((bank) => (
+            <option value="">Select bank</option>
+            {banks.map((bank) => (
               <option key={bank} value={bank}>
                 {bank}
               </option>
@@ -182,6 +203,7 @@ export default function BeneficiaryModal({
               type="text"
               inputMode="numeric"
               maxLength={10}
+              disabled={submitting}
               value={accountNumber}
               onChange={(e) => handleAccountChange(e.target.value)}
               placeholder="e.g 1234567898"
@@ -200,6 +222,9 @@ export default function BeneficiaryModal({
                 </span>
               </p>
             )}
+            {!resolving && lookupError && (
+              <p className="mt-1.5 text-xs text-red-600">{lookupError}</p>
+            )}
           </div>
 
           <div>
@@ -211,6 +236,7 @@ export default function BeneficiaryModal({
             </label>
             <select
               id="beneficiary-category"
+              disabled={submitting}
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
@@ -234,6 +260,7 @@ export default function BeneficiaryModal({
           <input
             id="beneficiary-narration"
             type="text"
+            disabled={submitting}
             value={narration}
             onChange={(e) => setNarration(e.target.value)}
             placeholder="e.g., payment for rent"
@@ -245,14 +272,16 @@ export default function BeneficiaryModal({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
               type="submit"
-              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
+              disabled={submitting || resolving}
+              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 disabled:opacity-60 cursor-pointer"
             >
-              Save
+              {submitting ? "Saving..." : "Save"}
             </button>
             <button
               type="button"
+              disabled={submitting || resolving}
               onClick={() => handleSubmit(true)}
-              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
             >
               {isEditing ? "Save & Edit Rule" : "Create Rule"}
             </button>

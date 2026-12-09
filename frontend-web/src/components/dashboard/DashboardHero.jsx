@@ -1,13 +1,28 @@
 import { useState } from "react";
 import { Link } from "react-router";
 
+function getTimeGreeting() {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good Morning";
+  if (hour < 17) return "Good Afternoon";
+  return "Good Evening";
+}
+
+function formatCurrentDate() {
+  return new Date().toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 /**
- * Dark gradient hero banner for Dashboard Home featuring greeting,
- * interactive notification carousel, and Export / Create Wallet actions.
+ * Dark gradient hero banner for Dashboard Home featuring live greeting,
+ * notification carousel, and Export / Create Wallet actions.
  */
 export default function DashboardHero({
   user,
-  dateLabel = "Saturday, December 25th, 2025",
   notifications = [],
   onExport,
   onCreateWallet,
@@ -21,14 +36,16 @@ export default function DashboardHero({
         {/* Left: Greeting & Date */}
         <div className="lg:col-span-4 lg:self-end">
           <h1 className="text-2xl sm:text-[28px] font-normal tracking-[-0.01em] text-white">
-            Good Afternoon, {user.firstName}!
+            {getTimeGreeting()}, {user?.firstName || "there"}!
           </h1>
-          <p className="mt-1 text-xs sm:text-sm text-white/60">{dateLabel}</p>
+          <p className="mt-1 text-xs sm:text-sm text-white/60">
+            {formatCurrentDate()}
+          </p>
         </div>
 
         {/* Center: Glassmorphism Notification Card */}
         <div className="lg:col-span-4 flex justify-center">
-          {currentNotice && (
+          {currentNotice ? (
             <div className="w-full max-w-[300px] rounded-2xl border border-white/15 bg-white/[0.06] p-4 shadow-2xl backdrop-blur-md">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-white/80">
@@ -83,6 +100,13 @@ export default function DashboardHero({
                   ))}
                 </div>
               )}
+            </div>
+          ) : (
+            <div className="w-full max-w-[300px] rounded-2xl border border-white/10 bg-white/[0.04] p-4 backdrop-blur-md">
+              <p className="text-xs font-medium text-white/75">Notifications</p>
+              <p className="mt-2 text-xs text-white/60">
+                You are all caught up. Automated split alerts will appear here.
+              </p>
             </div>
           )}
         </div>

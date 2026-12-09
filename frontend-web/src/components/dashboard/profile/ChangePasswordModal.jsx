@@ -7,17 +7,23 @@ import {
 } from "../../auth/AuthFormFields";
 
 /**
- * Modal for updating account password with client-side validation.
+ * Modal for setting or updating account password via API.
  */
-export default function ChangePasswordModal({ isOpen, onClose, onSave }) {
+export default function ChangePasswordModal({
+  isOpen,
+  hasPassword = true,
+  onClose,
+  onSave,
+}) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
-    if (!currentPassword) {
+    if (hasPassword && !currentPassword) {
       setError("Please enter your current password.");
       return;
     }
@@ -30,23 +36,30 @@ export default function ChangePasswordModal({ isOpen, onClose, onSave }) {
       return;
     }
 
+    setSubmitting(true);
     setError("");
-    onSave?.();
-    setCurrentPassword("");
-    setNewPassword("");
-    setConfirmPassword("");
-    onClose?.();
+    try {
+      await onSave?.({ currentPassword, newPassword });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      onClose?.();
+    } catch (err) {
+      setError(err?.message || "Unable to update password.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      ariaLabel="Change password"
+      ariaLabel={hasPassword ? "Change password" : "Set account password"}
       className="max-w-[440px] p-6 sm:p-7"
     >
       <h2 className="text-lg sm:text-xl font-semibold text-[#101828]">
-        Change password
+        {hasPassword ? "Change password" : "Set account password"}
       </h2>
       <p className="mt-1 text-xs sm:text-sm text-[#667085]">
         Choose a strong password of at least 8 characters to keep your account
@@ -56,21 +69,25 @@ export default function ChangePasswordModal({ isOpen, onClose, onSave }) {
       <AuthAlert variant="error" message={error} />
 
       <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
-        <PasswordField
-          id="profile-current-password"
-          label="Current password"
-          name="currentPassword"
-          value={currentPassword}
-          onChange={(e) => {
-            setCurrentPassword(e.target.value);
-            if (error) setError("");
-          }}
-        />
+        {hasPassword && (
+          <PasswordField
+            id="profile-current-password"
+            label="Current password"
+            name="currentPassword"
+            disabled={submitting}
+            value={currentPassword}
+            onChange={(e) => {
+              setCurrentPassword(e.target.value);
+              if (error) setError("");
+            }}
+          />
+        )}
         <PasswordField
           id="profile-new-password"
           label="New password"
           name="newPassword"
           autoComplete="new-password"
+          disabled={submitting}
           value={newPassword}
           onChange={(e) => {
             setNewPassword(e.target.value);
@@ -82,6 +99,7 @@ export default function ChangePasswordModal({ isOpen, onClose, onSave }) {
           label="Confirm new password"
           name="confirmPassword"
           autoComplete="new-password"
+          disabled={submitting}
           value={confirmPassword}
           onChange={(e) => {
             setConfirmPassword(e.target.value);
@@ -92,12 +110,15 @@ export default function ChangePasswordModal({ isOpen, onClose, onSave }) {
         <div className="flex items-center gap-3 pt-2">
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
             className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
           >
             Cancel
           </button>
-          <AuthSubmitButton>Update password</AuthSubmitButton>
+          <AuthSubmitButton isLoading={submitting} loadingText="Updating...">
+            {hasPassword ? "Update password" : "Set password"}
+          </AuthSubmitButton>
         </div>
       </form>
     </Modal>

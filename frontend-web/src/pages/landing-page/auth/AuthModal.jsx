@@ -1,6 +1,7 @@
 import { useNavigate } from "react-router";
 import logo_black from "../../../assets/logo-black.png";
 import BaseAuthModal from "../../../components/auth/AuthModal";
+import { useAuth } from "../../../context/AuthContext";
 
 const WELCOME_STEPS = [
     {
@@ -126,12 +127,35 @@ function PaySplitWelcome({ titleId, formData, onClose }) {
  *
  * @param {import("../../../components/auth/AuthModal").AuthModalProps} props
  */
-export default function AuthModal(props) {
+export default function AuthModal({ nextPath = "/dashboard", onClose, ...props }) {
+    const navigate = useNavigate();
+    const {
+        login,
+        signup,
+        verifyOtp,
+        resendOtp,
+        forgotPassword,
+        resetPassword,
+    } = useAuth();
+
     return (
         <BaseAuthModal
             brandName="PaySplit"
             logo={<img src={logo_black} alt="PaySplit logo" className="h-10 w-10 object-contain" />}
             welcomeClassName="max-w-155 px-6 pt-8 pb-6 sm:px-8 sm:pt-10 sm:pb-6"
+            onLogin={login}
+            onSignup={signup}
+            onVerifyOtp={({ code, email }) => verifyOtp({ code, email, purpose: "signup" })}
+            onResendOtp={({ email }) => resendOtp({ email, purpose: "signup" })}
+            onForgotPassword={forgotPassword}
+            onResetPassword={resetPassword}
+            onSuccess={({ mode }) => {
+                if (mode === "login") {
+                    onClose?.();
+                    navigate(nextPath || "/dashboard");
+                }
+            }}
+            onClose={onClose}
             renderWelcome={(ctx) => <PaySplitWelcome {...ctx} />}
             {...props}
         />

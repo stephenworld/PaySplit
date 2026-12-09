@@ -364,10 +364,7 @@ export function WalletOverviewSection({
   onSelectTransaction,
 }) {
   const walletTransactions = useMemo(
-    () =>
-      transactions.filter(
-        (txn) => txn.type === "wallet" || txn.direction === "inflow",
-      ),
+    () => transactions.filter((txn) => txn.type === "wallet"),
     [transactions],
   );
 
@@ -475,10 +472,10 @@ export function WalletDetailView({
     () =>
       transactions.filter(
         (txn) =>
-          txn.destination.toLowerCase().includes(wallet.name.toLowerCase()) ||
-          txn.direction === "inflow",
+          txn.walletId === wallet.id ||
+          txn.destination.toLowerCase().includes(wallet.name.toLowerCase()),
       ),
-    [transactions, wallet.name],
+    [transactions, wallet.id, wallet.name],
   );
 
   return (

@@ -32,6 +32,7 @@ import {
  * @property {(values: { email: string, password: string, remember: boolean }) => Promise<unknown> | unknown} [onLogin]
  * @property {(values: { firstName: string, lastName: string, email: string }) => Promise<{ requiresVerification?: boolean } | unknown> | unknown} [onSignup]
  * @property {(values: { email: string }) => Promise<unknown> | unknown} [onForgotPassword]
+ * @property {(values: { email: string, code: string, newPassword: string }) => Promise<unknown> | unknown} [onResetPassword]
  * @property {(values: { code: string, email: string }) => Promise<unknown> | unknown} [onVerifyOtp]
  * @property {(values: { email: string }) => Promise<unknown> | unknown} [onResendOtp]
  * @property {(payload: { mode: AuthMode, data: unknown, formData: AuthFormData }) => void} [onSuccess]
@@ -89,6 +90,7 @@ export default function AuthModal({
   onLogin,
   onSignup,
   onForgotPassword,
+  onResetPassword,
   onVerifyOtp,
   onResendOtp,
   onSuccess,
@@ -116,6 +118,8 @@ export default function AuthModal({
     lastName: "",
     email: "",
     password: "",
+    resetCode: "",
+    newPassword: "",
     remember: false,
   });
   const [otp, setOtp] = useState(EMPTY_OTP);
@@ -264,6 +268,9 @@ export default function AuthModal({
     if (!isValidEmailOrPhone(formData.email)) {
       errors.email = "Enter a valid email address or phone number.";
     }
+    if (formData.password.length < 8) {
+      errors.password = "Password must be at least 8 characters.";
+    }
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
       return;
@@ -275,6 +282,7 @@ export default function AuthModal({
           firstName: formData.firstName.trim(),
           lastName: formData.lastName.trim(),
           email: formData.email.trim(),
+          password: formData.password,
         }),
       "Unable to create your account right now. Please try again.",
     );
@@ -283,15 +291,18 @@ export default function AuthModal({
     setAuthResult(data);
     const requiresVerification =
       data &&
-        typeof data === "object" &&
-        "requiresVerification" in data &&
-        data.requiresVerification === false
+      typeof data === "object" &&
+      "requiresVerification" in data &&
+      data.requiresVerification === false
         ? false
         : true;
 
     if (requiresVerification) {
       setOtp(EMPTY_OTP());
       switchMode("verify");
+      if (data && typeof data === "object" && data.devOtp) {
+        setStatusMessage(`Verification code sent. (Dev OTP: ${data.devOtp})`);
+      }
       return;
     }
 
@@ -317,10 +328,43 @@ export default function AuthModal({
     if (!ok) return;
 
     setForgotSent(true);
+    const devHint =
+      data && typeof data === "object" && data.devOtp
+        ? ` (Dev OTP: ${data.devOtp})`
+        : "";
     setStatusMessage(
-      `If an account exists for ${formData.email.trim()}, reset instructions have been sent.`,
+      `If an account exists for ${formData.email.trim()}, reset instructions have been sent.${devHint}`,
     );
     onSuccess?.({ mode: "forgot-password", data, formData });
+  };
+
+  const handleResetPasswordSubmit = async (event) => {
+    event.preventDefault();
+    const errors = {};
+    if (formData.resetCode.trim().length !== OTP_LENGTH) {
+      errors.resetCode = `Enter the ${OTP_LENGTH}-digit reset code.`;
+    }
+    if (formData.newPassword.length < 8) {
+      errors.newPassword = "New password must be at least 8 characters.";
+    }
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      return;
+    }
+
+    const { ok } = await runAsyncAction(
+      () =>
+        onResetPassword?.({
+          email: formData.email.trim(),
+          code: formData.resetCode.trim(),
+          newPassword: formData.newPassword,
+        }),
+      "Unable to reset password. Please check your code and try again.",
+    );
+    if (!ok) return;
+
+    switchMode("login");
+    setStatusMessage("Password updated. Sign in with your new password.");
   };
 
   const handleVerifySubmit = async (event) => {
@@ -349,7 +393,7 @@ export default function AuthModal({
   const handleResendOtp = async () => {
     if (busy || resendCooldown > 0) return;
 
-    const { ok } = await runAsyncAction(
+    const { ok, data } = await runAsyncAction(
       () => onResendOtp?.({ email: formData.email.trim() }),
       "Could not resend verification code. Please try again.",
     );
@@ -358,7 +402,11 @@ export default function AuthModal({
     setOtp(EMPTY_OTP());
     setFieldErrors({});
     setResendCooldown(RESEND_COOLDOWN_SECONDS);
-    setStatusMessage("A new verification code has been sent.");
+    const devHint =
+      data && typeof data === "object" && data.devOtp
+        ? ` (Dev OTP: ${data.devOtp})`
+        : "";
+    setStatusMessage(`A new verification code has been sent.${devHint}`);
     verifyFirstDigitRef.current?.focus();
   };
 
@@ -535,6 +583,18 @@ export default function AuthModal({
               disabled={busy}
             />
 
+            <PasswordField
+              id="auth-signup-password"
+              label="Password"
+              name="password"
+              autoComplete="new-password"
+              placeholder="At least 8 characters"
+              value={formData.password}
+              onChange={handleFieldChange}
+              error={fieldErrors.password}
+              disabled={busy}
+            />
+
             <AuthSubmitButton isLoading={busy} loadingText="Creating account...">
               Confirm
             </AuthSubmitButton>
@@ -602,6 +662,49 @@ export default function AuthModal({
               >
                 Reset password
               </AuthSubmitButton>
+            </form>
+          ) : onResetPassword ? (
+            <form
+              onSubmit={handleResetPasswordSubmit}
+              noValidate
+              className="mt-6 space-y-4"
+            >
+              <AuthField
+                id="auth-reset-code"
+                label="6-Digit Reset Code"
+                name="resetCode"
+                value={formData.resetCode}
+                onChange={handleFieldChange}
+                placeholder="Enter 6-digit code"
+                error={fieldErrors.resetCode}
+                disabled={busy}
+              />
+
+              <PasswordField
+                id="auth-reset-new-password"
+                label="New Password"
+                name="newPassword"
+                autoComplete="new-password"
+                placeholder="At least 8 characters"
+                value={formData.newPassword}
+                onChange={handleFieldChange}
+                error={fieldErrors.newPassword}
+                disabled={busy}
+              />
+
+              <AuthSubmitButton
+                isLoading={busy}
+                loadingText="Updating password..."
+              >
+                Update password
+              </AuthSubmitButton>
+              <button
+                type="button"
+                onClick={() => switchMode("login")}
+                className="w-full rounded-lg border border-gray-200 bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
+              >
+                Back to sign in
+              </button>
             </form>
           ) : (
             <div className="mt-6 space-y-3">

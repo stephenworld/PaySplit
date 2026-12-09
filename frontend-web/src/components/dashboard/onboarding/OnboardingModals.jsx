@@ -6,18 +6,21 @@ const OTP_LENGTH = 6;
 const EMPTY_OTP = () => Array.from({ length: OTP_LENGTH }, () => "");
 
 /**
- * Overlay OTP verification modal shown after submitting BVN/NIN/ID.
+ * Overlay OTP verification modal backed by KYC verification API.
  */
 export function VerifyIdentityOtpModal({
   isOpen,
   methodLabel = "BVN",
-  maskedPhone = "*********78",
+  maskedPhone = "",
+  devOtp = "",
   onClose,
-  onVerified,
+  onVerifyCode,
+  onResendCode,
 }) {
   const [digits, setDigits] = useState(EMPTY_OTP);
   const [error, setError] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const firstInputRef = useRef(null);
 
@@ -37,25 +40,43 @@ export function VerifyIdentityOtpModal({
     return () => window.clearInterval(timer);
   }, [cooldown]);
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
-    if (digits.join("").length < OTP_LENGTH) {
+    const code = digits.join("");
+    if (code.length < OTP_LENGTH) {
       setError(`Please enter all ${OTP_LENGTH} digits.`);
       return;
     }
+
+    setSubmitting(true);
     setError("");
-    setDigits(EMPTY_OTP());
-    onVerified?.();
+    try {
+      await onVerifyCode?.(code);
+      setDigits(EMPTY_OTP());
+    } catch (err) {
+      setError(err?.message || "Invalid verification code.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleResend = () => {
-    if (cooldown > 0) return;
-    setDigits(EMPTY_OTP());
+  const handleResend = async () => {
+    if (cooldown > 0 || submitting) return;
     setError("");
-    setCooldown(30);
-    setStatusMessage("A new verification code has been sent.");
-    firstInputRef.current?.focus();
+    try {
+      const res = await onResendCode?.();
+      setDigits(EMPTY_OTP());
+      setCooldown(30);
+      const hint = res?.devOtp ? ` (Dev OTP: ${res.devOtp})` : "";
+      setStatusMessage(`A new verification code has been sent.${hint}`);
+      firstInputRef.current?.focus();
+    } catch (err) {
+      setError(err?.message || "Unable to resend verification code.");
+    }
   };
+
+  const activeStatus =
+    statusMessage || (devOtp ? `Verification code sent. (Dev OTP: ${devOtp})` : "");
 
   return (
     <Modal
@@ -70,17 +91,20 @@ export function VerifyIdentityOtpModal({
         </h2>
         <p className="mt-1 text-xs sm:text-sm text-[#667085]">
           We&apos;ve sent a code to{" "}
-          <span className="font-medium text-[#344054]">{maskedPhone}</span>
+          <span className="font-medium text-[#344054]">
+            {maskedPhone || "your registered phone"}
+          </span>
         </p>
       </div>
 
       <AuthAlert variant="error" message={error} />
-      <AuthAlert variant="success" message={statusMessage} />
+      <AuthAlert variant="success" message={activeStatus} />
 
       <form onSubmit={handleSubmit} noValidate className="mt-6">
         <OtpInput
           length={OTP_LENGTH}
           digits={digits}
+          disabled={submitting}
           onChange={(next) => {
             setDigits(next);
             if (error) setError("");
@@ -93,14 +117,18 @@ export function VerifyIdentityOtpModal({
           <button
             type="button"
             onClick={handleResend}
-            disabled={cooldown > 0}
+            disabled={cooldown > 0 || submitting}
             className="font-medium text-[#344054] underline underline-offset-2 hover:text-[#33A7F5] disabled:text-gray-400 disabled:no-underline cursor-pointer"
           >
             {cooldown > 0 ? `Resend in ${cooldown}s` : "Click to resend."}
           </button>
         </p>
 
-        <AuthSubmitButton className="mt-6">
+        <AuthSubmitButton
+          isLoading={submitting}
+          loadingText="Verifying..."
+          className="mt-6"
+        >
           Verify {methodLabel} phone number
         </AuthSubmitButton>
       </form>

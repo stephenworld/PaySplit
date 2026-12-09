@@ -1,6 +1,8 @@
 import ReactDOM from "react-dom/client";
 import { StrictMode } from "react";
 import { createBrowserRouter, RouterProvider } from "react-router";
+import { AuthProvider } from "./context/AuthContext.jsx";
+import ProtectedRoute from "./components/auth/ProtectedRoute.jsx";
 import LandingPage from "./pages/landing-page/page.jsx";
 import Dashboard from "./pages/dashboard/page.jsx";
 import DashboardHome from "./pages/dashboard/home/page.jsx";
@@ -17,7 +19,11 @@ const router = createBrowserRouter([
     path: "/",
   },
   {
-    Component: Dashboard,
+    element: (
+      <ProtectedRoute>
+        <Dashboard />
+      </ProtectedRoute>
+    ),
     path: "dashboard",
     children: [
       { index: true, Component: DashboardHome },
@@ -34,6 +40,8 @@ const router = createBrowserRouter([
 const root = document.getElementById("root");
 ReactDOM.createRoot(root).render(
   <StrictMode>
-    <RouterProvider router={router} />
+    <AuthProvider>
+      <RouterProvider router={router} />
+    </AuthProvider>
   </StrictMode>,
 );

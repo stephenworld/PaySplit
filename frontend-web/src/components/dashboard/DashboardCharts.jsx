@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import {
-  CASH_FLOW_MONTHS,
   DATE_RANGE_OPTIONS,
   formatNaira,
 } from "../../pages/dashboard/dashboardData";
@@ -14,16 +13,24 @@ const Y_AXIS_TICKS = ["₦65", "₦45", "₦25", "₦0", "-₦25", "-₦45", "-�
  */
 export function CashFlowCard({
   totalAmount = 0,
-  changeLabel = "+18%",
+  changeLabel = "",
   dateRange,
   onDateRangeChange,
   series = [],
 }) {
-  const [hoveredIndex, setHoveredIndex] = useState(5);
+  const [hoveredIndex, setHoveredIndex] = useState(0);
   const hasSeriesData = series.some(
     (point) => point.wallets > 0 || point.beneficiaries > 0,
   );
-  const activePoint = hasSeriesData ? series[hoveredIndex] ?? series[0] : null;
+  const safeHovered = Math.min(hoveredIndex, Math.max(0, series.length - 1));
+  const activePoint = hasSeriesData ? series[safeHovered] ?? series[0] : null;
+  const maxSeriesValue = hasSeriesData
+    ? Math.max(
+        1,
+        ...series.flatMap((p) => [p.wallets || 0, p.beneficiaries || 0]),
+      )
+    : 1;
+  const xMonths = hasSeriesData ? series.map((p) => p.month) : [];
 
   return (
     <section className="rounded-2xl border border-[#EAECF0] bg-white p-5 sm:p-6">
@@ -125,7 +132,7 @@ export function CashFlowCard({
               );
             })}
 
-            {CASH_FLOW_MONTHS.map((month, idx) => {
+            {xMonths.map((month, idx) => {
               const x = 80 + idx * 70;
               return (
                 <g key={month}>
@@ -143,7 +150,7 @@ export function CashFlowCard({
                     y="220"
                     textAnchor="middle"
                     className={`text-[11px] ${
-                      hasSeriesData && hoveredIndex === idx
+                      hasSeriesData && safeHovered === idx
                         ? "fill-[#101828] font-semibold"
                         : "fill-[#667085]"
                     }`}
@@ -157,15 +164,15 @@ export function CashFlowCard({
             {hasSeriesData &&
               series.map((point, idx) => {
                 const x = 80 + idx * 70;
-                const walletHeight = Math.min(
-                  78,
-                  Math.max(12, Math.round((point.wallets / 550000) * 76)),
-                );
-                const beneficiaryHeight = Math.min(
-                  68,
-                  Math.max(10, Math.round((point.beneficiaries / 550000) * 76)),
-                );
-                const isActive = idx === hoveredIndex;
+                const walletHeight =
+                  point.wallets > 0
+                    ? Math.min(78, Math.max(10, Math.round((point.wallets / maxSeriesValue) * 76)))
+                    : 0;
+                const beneficiaryHeight =
+                  point.beneficiaries > 0
+                    ? Math.min(68, Math.max(10, Math.round((point.beneficiaries / maxSeriesValue) * 68)))
+                    : 0;
+                const isActive = idx === safeHovered;
 
                 return (
                   <g

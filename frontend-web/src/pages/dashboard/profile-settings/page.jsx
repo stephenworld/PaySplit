@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useOutletContext } from "react-router";
 import ChangePasswordModal from "../../../components/dashboard/profile/ChangePasswordModal";
 import ProfileSidebar from "../../../components/dashboard/profile/ProfileSidebar";
+import { profileService } from "../../../services/profileService";
 
 const NOTIFICATION_CHANNELS = [
   { id: "push", label: "Push Notifications" },
@@ -9,28 +10,20 @@ const NOTIFICATION_CHANNELS = [
   { id: "email", label: "Email Notifications" },
 ];
 
-const PAYDAY_OPTIONS = [
-  "1st",
-  "5th",
-  "15th",
-  "20th",
-  "25th",
-  "28th",
-  "30th",
-];
-
+const PAYDAY_OPTIONS = ["1st", "5th", "15th", "20th", "25th", "28th", "30th"];
 const CURRENCY_OPTIONS = ["NGN", "USD", "GBP", "EUR"];
 const DIAL_CODES = ["+1", "+234", "+44", "+233", "+254"];
 
-function SwitchToggle({ checked, onChange, label }) {
+function SwitchToggle({ checked, onChange, disabled, label }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={onChange}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] focus-visible:ring-offset-2 cursor-pointer ${
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] focus-visible:ring-offset-2 disabled:opacity-60 cursor-pointer ${
         checked ? "bg-[#33A7F5]" : "bg-[#E4E7EC]"
       }`}
     >
@@ -44,40 +37,82 @@ function SwitchToggle({ checked, onChange, label }) {
 }
 
 export default function Profile() {
-  const {
-    dashboardState,
-    updateProfile,
-    toggleNotificationPref,
-  } = useOutletContext();
+  const { dashboardState, refreshDashboard } = useOutletContext();
 
-  const { user, salaryIncome, notificationPrefs } = dashboardState;
+  const [profileUser, setProfileUser] = useState(dashboardState.user);
+  const [salarySource, setSalarySource] = useState(dashboardState.salaryIncome);
+  const [notificationPrefs, setNotificationPrefs] = useState(null);
+  const [loadingProfile, setLoadingProfile] = useState(true);
 
   const [formState, setFormState] = useState({
-    firstName: user.firstName,
-    lastName: user.lastName,
-    email: user.email,
-    dialCode: user.dialCode,
-    phone: user.phone,
-    employer: salaryIncome.employer,
-    currency: salaryIncome.currency,
-    monthlySalary: String(salaryIncome.monthlySalary),
-    expectedPayday: salaryIncome.expectedPayday,
+    firstName: dashboardState.user.firstName,
+    lastName: dashboardState.user.lastName,
+    email: dashboardState.user.email,
+    dialCode: dashboardState.user.dialCode,
+    phone: dashboardState.user.phone,
+    employer: dashboardState.salaryIncome.employer,
+    currency: dashboardState.salaryIncome.currency,
+    monthlySalary: String(dashboardState.salaryIncome.monthlySalary || ""),
+    expectedPayday: dashboardState.salaryIncome.expectedPayday,
   });
+
   const [activeChannel, setActiveChannel] = useState("push");
+  const [savingForm, setSavingForm] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [savingNotif, setSavingNotif] = useState(false);
   const [formError, setFormError] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
+  useEffect(() => {
+    let cancelled = false;
+    profileService
+      .getProfile()
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.user) setProfileUser(res.user);
+        if (res?.salaryIncome) setSalarySource(res.salaryIncome);
+        if (res?.notificationPrefs) setNotificationPrefs(res.notificationPrefs);
+        if (res?.user && res?.salaryIncome) {
+          setFormState({
+            firstName: res.user.firstName,
+            lastName: res.user.lastName,
+            email: res.user.email,
+            dialCode: res.user.dialCode,
+            phone: res.user.phone,
+            employer: res.salaryIncome.employer,
+            currency: res.salaryIncome.currency,
+            monthlySalary: res.salaryIncome.monthlySalary
+              ? String(res.salaryIncome.monthlySalary)
+              : "",
+            expectedPayday: res.salaryIncome.expectedPayday,
+          });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setFormError(err?.message || "Failed to load profile settings.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingProfile(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const isDirty =
-    formState.firstName !== user.firstName ||
-    formState.lastName !== user.lastName ||
-    formState.email !== user.email ||
-    formState.dialCode !== user.dialCode ||
-    formState.phone !== user.phone ||
-    formState.employer !== salaryIncome.employer ||
-    formState.currency !== salaryIncome.currency ||
-    Number(formState.monthlySalary) !== salaryIncome.monthlySalary ||
-    formState.expectedPayday !== salaryIncome.expectedPayday;
+    formState.firstName !== profileUser.firstName ||
+    formState.lastName !== profileUser.lastName ||
+    formState.email !== profileUser.email ||
+    formState.dialCode !== profileUser.dialCode ||
+    formState.phone !== profileUser.phone ||
+    formState.employer !== salarySource.employer ||
+    formState.currency !== salarySource.currency ||
+    Number(formState.monthlySalary || 0) !== salarySource.monthlySalary ||
+    formState.expectedPayday !== salarySource.expectedPayday;
 
   const handleFieldChange = (field, value) => {
     setFormState((prev) => ({ ...prev, [field]: value }));
@@ -87,20 +122,22 @@ export default function Profile() {
 
   const handleReset = () => {
     setFormState({
-      firstName: user.firstName,
-      lastName: user.lastName,
-      email: user.email,
-      dialCode: user.dialCode,
-      phone: user.phone,
-      employer: salaryIncome.employer,
-      currency: salaryIncome.currency,
-      monthlySalary: String(salaryIncome.monthlySalary),
-      expectedPayday: salaryIncome.expectedPayday,
+      firstName: profileUser.firstName,
+      lastName: profileUser.lastName,
+      email: profileUser.email,
+      dialCode: profileUser.dialCode,
+      phone: profileUser.phone,
+      employer: salarySource.employer,
+      currency: salarySource.currency,
+      monthlySalary: salarySource.monthlySalary
+        ? String(salarySource.monthlySalary)
+        : "",
+      expectedPayday: salarySource.expectedPayday,
     });
     setFormError("");
   };
 
-  const handleSave = (event) => {
+  const handleSave = async (event) => {
     event.preventDefault();
     if (!formState.firstName.trim() || !formState.lastName.trim()) {
       setFormError("First name and last name are required.");
@@ -110,36 +147,86 @@ export default function Profile() {
       setFormError("Please enter a valid email address.");
       return;
     }
-    const parsedSalary = Number(formState.monthlySalary.replace(/,/g, ""));
-    if (Number.isNaN(parsedSalary) || parsedSalary <= 0) {
-      setFormError("Monthly salary amount must be greater than zero.");
+    const parsedSalary = Number(
+      String(formState.monthlySalary || "0").replace(/,/g, ""),
+    );
+    if (Number.isNaN(parsedSalary) || parsedSalary < 0) {
+      setFormError("Monthly salary amount cannot be negative.");
       return;
     }
 
-    updateProfile({
-      userUpdates: {
+    setSavingForm(true);
+    setFormError("");
+    setStatusMessage("");
+    try {
+      const res = await profileService.updateProfile({
         firstName: formState.firstName.trim(),
         lastName: formState.lastName.trim(),
         email: formState.email.trim(),
         dialCode: formState.dialCode,
         phone: formState.phone.trim(),
-      },
-      salaryUpdates: {
         employer: formState.employer.trim(),
         currency: formState.currency,
         monthlySalary: parsedSalary,
         expectedPayday: formState.expectedPayday,
-      },
-    });
-    setFormError("");
-    setStatusMessage("Profile and salary settings saved.");
+      });
+      if (res?.user) setProfileUser(res.user);
+      if (res?.salaryIncome) setSalarySource(res.salaryIncome);
+      await refreshDashboard();
+      setStatusMessage("Profile and salary settings saved.");
+    } catch (err) {
+      setFormError(err?.message || "Unable to save profile settings.");
+    } finally {
+      setSavingForm(false);
+    }
   };
 
-  const currentChannelPrefs = notificationPrefs[activeChannel] ?? [];
+  const handlePhotoUpload = async (file) => {
+    setUploadingPhoto(true);
+    setFormError("");
+    try {
+      const res = await profileService.uploadAvatar(file);
+      if (res?.user) setProfileUser(res.user);
+      await refreshDashboard();
+      setStatusMessage("Profile photo updated.");
+    } catch (err) {
+      setFormError(err?.message || "Failed to upload profile photo.");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleToggleNotification = async (prefId) => {
+    if (!notificationPrefs) return;
+    const channelList = notificationPrefs[activeChannel] ?? [];
+    const updatedList = channelList.map((item) =>
+      item.id === prefId ? { ...item, enabled: !item.enabled } : item,
+    );
+
+    setNotificationPrefs((prev) => ({
+      ...prev,
+      [activeChannel]: updatedList,
+    }));
+    setSavingNotif(true);
+    try {
+      const res = await profileService.updateNotifications({
+        channel: activeChannel,
+        preferences: updatedList,
+      });
+      if (res?.notificationPrefs) {
+        setNotificationPrefs(res.notificationPrefs);
+      }
+    } catch (err) {
+      setFormError(err?.message || "Failed to update notification preferences.");
+    } finally {
+      setSavingNotif(false);
+    }
+  };
+
+  const currentChannelPrefs = notificationPrefs?.[activeChannel] ?? [];
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 pb-12 sm:px-6 lg:px-10">
-      {/* Header & Breadcrumb */}
       <div className="mb-5">
         <h1 className="text-xl sm:text-2xl font-medium text-[#101828]">
           Profile &amp; Setting
@@ -153,24 +240,21 @@ export default function Profile() {
         </nav>
       </div>
 
-      {/* Main Two-Column Container */}
       <div className="grid grid-cols-1 gap-5 rounded-3xl border border-[#EAECF0] bg-white p-4 sm:p-5 lg:grid-cols-12">
         <div className="lg:col-span-4">
           <ProfileSidebar
-            user={user}
-            onPhotoChange={(avatarUrl) => {
-              updateProfile({ userUpdates: { avatarUrl } });
-              setStatusMessage("Profile photo updated.");
-            }}
+            user={profileUser}
+            wallets={dashboardState.wallets}
+            uploadingPhoto={uploadingPhoto}
+            onPhotoUpload={handlePhotoUpload}
             onContactSupport={() =>
               setStatusMessage(
-                "Support request channel opened — typical response time is under 5 minutes.",
+                "Support request logged — our team will reply to your registered email.",
               )
             }
           />
         </div>
 
-        {/* Right Form Panel */}
         <div className="lg:col-span-8 rounded-2xl border border-[#EAECF0] bg-white p-5 sm:p-6">
           {formError && (
             <div
@@ -191,7 +275,6 @@ export default function Profile() {
           )}
 
           <form onSubmit={handleSave} noValidate className="space-y-7">
-            {/* Personal Details */}
             <section>
               <h2 className="text-base font-medium text-[#101828]">
                 Personal details
@@ -208,6 +291,7 @@ export default function Profile() {
                   <input
                     id="profile-first-name"
                     type="text"
+                    disabled={savingForm}
                     value={formState.firstName}
                     onChange={(e) => handleFieldChange("firstName", e.target.value)}
                     className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
@@ -224,6 +308,7 @@ export default function Profile() {
                   <input
                     id="profile-last-name"
                     type="text"
+                    disabled={savingForm}
                     value={formState.lastName}
                     onChange={(e) => handleFieldChange("lastName", e.target.value)}
                     className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
@@ -240,6 +325,7 @@ export default function Profile() {
                   <input
                     id="profile-email"
                     type="email"
+                    disabled={savingForm}
                     value={formState.email}
                     onChange={(e) => handleFieldChange("email", e.target.value)}
                     className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
@@ -259,6 +345,7 @@ export default function Profile() {
                     </label>
                     <select
                       id="profile-dial-code"
+                      disabled={savingForm}
                       value={formState.dialCode}
                       onChange={(e) =>
                         handleFieldChange("dialCode", e.target.value)
@@ -274,6 +361,7 @@ export default function Profile() {
                     <input
                       id="profile-phone"
                       type="tel"
+                      disabled={savingForm}
                       value={formState.phone}
                       onChange={(e) => handleFieldChange("phone", e.target.value)}
                       className="w-full px-3.5 py-2.5 text-sm text-[#101828] outline-none"
@@ -283,7 +371,6 @@ export default function Profile() {
               </div>
             </section>
 
-            {/* Salary Income Source */}
             <section>
               <h2 className="text-base font-medium text-[#101828]">
                 Salary Income Source
@@ -300,6 +387,8 @@ export default function Profile() {
                   <input
                     id="profile-employer"
                     type="text"
+                    disabled={savingForm}
+                    placeholder="Enter employer name"
                     value={formState.employer}
                     onChange={(e) =>
                       handleFieldChange("employer", e.target.value)
@@ -322,6 +411,7 @@ export default function Profile() {
                       </label>
                       <select
                         id="profile-currency"
+                        disabled={savingForm}
                         value={formState.currency}
                         onChange={(e) =>
                           handleFieldChange("currency", e.target.value)
@@ -340,6 +430,8 @@ export default function Profile() {
                           id="profile-salary"
                           type="number"
                           min="0"
+                          disabled={savingForm}
+                          placeholder="0"
                           value={formState.monthlySalary}
                           onChange={(e) =>
                             handleFieldChange("monthlySalary", e.target.value)
@@ -359,6 +451,7 @@ export default function Profile() {
                     </label>
                     <select
                       id="profile-payday"
+                      disabled={savingForm}
                       value={formState.expectedPayday}
                       onChange={(e) =>
                         handleFieldChange("expectedPayday", e.target.value)
@@ -379,6 +472,7 @@ export default function Profile() {
                 <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5 border-t border-[#F2F4F7] pt-4">
                   <button
                     type="button"
+                    disabled={savingForm}
                     onClick={handleReset}
                     className="rounded-xl border border-[#D0D5DD] bg-white px-4 py-2 text-xs sm:text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
                   >
@@ -386,15 +480,15 @@ export default function Profile() {
                   </button>
                   <button
                     type="submit"
-                    className="rounded-xl bg-[#33A7F5] px-4 py-2 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+                    disabled={savingForm}
+                    className="rounded-xl bg-[#33A7F5] px-4 py-2 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
                   >
-                    Save changes
+                    {savingForm ? "Saving..." : "Save changes"}
                   </button>
                 </div>
               )}
             </section>
 
-            {/* Notifications */}
             <section>
               <h2 className="text-base font-medium text-[#101828]">
                 Notifications
@@ -426,28 +520,33 @@ export default function Profile() {
                 })}
               </div>
 
-              <div className="mt-4 divide-y divide-[#F2F4F7]">
-                {currentChannelPrefs.map((pref) => (
-                  <div
-                    key={pref.id}
-                    className="flex items-center justify-between gap-4 py-3"
-                  >
-                    <span className="text-xs sm:text-sm text-[#344054]">
-                      {pref.label}
-                    </span>
-                    <SwitchToggle
-                      checked={pref.enabled}
-                      label={pref.label}
-                      onChange={() =>
-                        toggleNotificationPref(activeChannel, pref.id)
-                      }
-                    />
-                  </div>
-                ))}
-              </div>
+              {loadingProfile ? (
+                <div className="mt-4 space-y-2.5">
+                  <div className="h-9 animate-pulse rounded-lg bg-gray-100" />
+                  <div className="h-9 animate-pulse rounded-lg bg-gray-100" />
+                </div>
+              ) : (
+                <div className="mt-4 divide-y divide-[#F2F4F7]">
+                  {currentChannelPrefs.map((pref) => (
+                    <div
+                      key={pref.id}
+                      className="flex items-center justify-between gap-4 py-3"
+                    >
+                      <span className="text-xs sm:text-sm text-[#344054]">
+                        {pref.label}
+                      </span>
+                      <SwitchToggle
+                        checked={pref.enabled}
+                        disabled={savingNotif}
+                        label={pref.label}
+                        onChange={() => handleToggleNotification(pref.id)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
 
-            {/* Security */}
             <section>
               <h2 className="text-base font-medium text-[#101828]">Security</h2>
 
@@ -455,7 +554,7 @@ export default function Profile() {
                 <div>
                   <p className="text-sm font-medium text-[#101828]">Password</p>
                   <p className="mt-0.5 text-xs text-[#667085]">
-                    Last updated {user.passwordLastUpdated}
+                    Last updated {profileUser.passwordLastUpdated}
                   </p>
                 </div>
 
@@ -464,7 +563,7 @@ export default function Profile() {
                   onClick={() => setPasswordModalOpen(true)}
                   className="rounded-xl border border-[#33A7F5]/60 bg-white px-4 py-2 text-xs sm:text-sm font-medium text-[#33A7F5] transition hover:bg-[#EFF8FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] cursor-pointer"
                 >
-                  Change password
+                  {profileUser.hasPassword ? "Change password" : "Set password"}
                 </button>
               </div>
             </section>
@@ -474,11 +573,18 @@ export default function Profile() {
 
       <ChangePasswordModal
         isOpen={passwordModalOpen}
+        hasPassword={profileUser.hasPassword}
         onClose={() => setPasswordModalOpen(false)}
-        onSave={() => {
-          updateProfile({
-            userUpdates: { passwordLastUpdated: "Just now" },
+        onSave={async ({ currentPassword, newPassword }) => {
+          const res = await profileService.changePassword({
+            currentPassword,
+            newPassword,
           });
+          setProfileUser((prev) => ({
+            ...prev,
+            hasPassword: true,
+            passwordLastUpdated: res?.passwordLastUpdated || "Just now",
+          }));
           setStatusMessage("Your password has been updated.");
         }}
       />

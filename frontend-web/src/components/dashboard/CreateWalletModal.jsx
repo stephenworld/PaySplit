@@ -35,13 +35,14 @@ export default function CreateWalletModal({
     initialWallet ? initialWallet.targetAmount === 0 : false,
   );
   const [accent, setAccent] = useState(initialWallet?.accent ?? "green");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
   const activeAccent =
     WALLET_ACCENT_OPTIONS.find((item) => item.id === accent) ??
     WALLET_ACCENT_OPTIONS[0];
 
-  const handleSave = (triggerRuleFlow) => {
+  const handleSave = async (triggerRuleFlow) => {
     if (!name.trim()) {
       setError("Wallet name is required.");
       return;
@@ -62,17 +63,23 @@ export default function CreateWalletModal({
       accent,
     };
 
-    const createdWallet = onCreate?.(payload);
-    if (!isEditing) {
-      setName("");
-      setTargetAmount("");
-      setNoTarget(false);
-    }
+    setSubmitting(true);
     setError("");
-    onClose?.();
-
-    if (triggerRuleFlow && onCreateAndRule) {
-      onCreateAndRule(createdWallet ?? payload);
+    try {
+      const createdWallet = await onCreate?.(payload);
+      if (!isEditing) {
+        setName("");
+        setTargetAmount("");
+        setNoTarget(false);
+      }
+      onClose?.();
+      if (triggerRuleFlow && onCreateAndRule) {
+        onCreateAndRule(createdWallet ?? payload);
+      }
+    } catch (err) {
+      setError(err?.message || "Could not save wallet. Please try again.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -83,7 +90,6 @@ export default function CreateWalletModal({
       ariaLabel={isEditing ? "Edit Wallet" : "Create New Wallet"}
       className="max-w-[490px] p-6 sm:p-7"
     >
-      {/* Subtle Top Header Wash */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-[radial-gradient(ellipse_at_top,rgba(148,163,184,0.14),transparent_72%)]"
@@ -114,13 +120,14 @@ export default function CreateWalletModal({
             <input
               id="create-wallet-name"
               type="text"
+              disabled={submitting}
               value={name}
               onChange={(e) => {
                 setName(e.target.value);
                 if (error) setError("");
               }}
               placeholder="e.g Children school fees"
-              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 disabled:bg-gray-50"
             />
           </div>
 
@@ -133,6 +140,7 @@ export default function CreateWalletModal({
             </label>
             <select
               id="create-wallet-category"
+              disabled={submitting}
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
@@ -156,7 +164,7 @@ export default function CreateWalletModal({
               id="create-wallet-amount"
               type="number"
               min="0"
-              disabled={noTarget}
+              disabled={noTarget || submitting}
               value={noTarget ? "" : targetAmount}
               onChange={(e) => {
                 setTargetAmount(e.target.value);
@@ -169,6 +177,7 @@ export default function CreateWalletModal({
               <input
                 type="checkbox"
                 checked={noTarget}
+                disabled={submitting}
                 onChange={(e) => {
                   setNoTarget(e.target.checked);
                   if (error) setError("");
@@ -194,6 +203,7 @@ export default function CreateWalletModal({
               />
               <select
                 id="create-wallet-accent"
+                disabled={submitting}
                 value={accent}
                 onChange={(e) => setAccent(e.target.value)}
                 className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-3.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
@@ -208,19 +218,20 @@ export default function CreateWalletModal({
           </div>
         </div>
 
-        {/* Bottom Divider & Actions */}
         <div className="-mx-6 sm:-mx-7 border-t border-[#EAECF0] px-6 sm:px-7 pt-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
               type="submit"
-              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
+              disabled={submitting}
+              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 disabled:opacity-60 cursor-pointer"
             >
-              Save
+              {submitting ? "Saving..." : "Save"}
             </button>
             <button
               type="button"
+              disabled={submitting}
               onClick={() => handleSave(true)}
-              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
             >
               {isEditing ? "Save & Edit Rule" : "Create Rule"}
             </button>

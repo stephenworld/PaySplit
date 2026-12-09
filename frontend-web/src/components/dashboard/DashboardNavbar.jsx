@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, NavLink } from "react-router";
+import { Link, NavLink, useNavigate } from "react-router";
 import logo from "../../assets/logo.png";
 
 const DASHBOARD_LINKS = [
@@ -12,8 +12,19 @@ const DASHBOARD_LINKS = [
 /**
  * Shared top navigation bar for all /dashboard pages.
  */
-export default function DashboardNavbar({ user, onOpenSearch, notificationCount = 0 }) {
+export default function DashboardNavbar({
+  user,
+  onOpenSearch,
+  onLogout,
+  notificationCount = 0,
+}) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const navigate = useNavigate();
+
+  const handleSignOut = async () => {
+    await onLogout?.();
+    navigate("/");
+  };
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#EAECF0] bg-white font-[Inter]">
@@ -99,11 +110,29 @@ export default function DashboardNavbar({ user, onOpenSearch, notificationCount 
             to="/dashboard/profile"
             className="inline-flex items-center gap-2 rounded-xl border border-[#EAECF0] bg-white px-2.5 py-1.5 text-sm font-medium text-[#101828] transition hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5]"
           >
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#1D2939] text-[11px] font-semibold text-white">
-              {user.avatarInitials}
-            </span>
-            <span className="hidden sm:inline">{user.firstName}</span>
+            {user?.avatarUrl ? (
+              <img
+                src={user.avatarUrl}
+                alt={user.firstName}
+                className="h-6 w-6 rounded-full object-cover"
+              />
+            ) : (
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#1D2939] text-[11px] font-semibold text-white">
+                {user?.avatarInitials || "PS"}
+              </span>
+            )}
+            <span className="hidden sm:inline">{user?.firstName || "Account"}</span>
           </Link>
+
+          <button
+            type="button"
+            onClick={handleSignOut}
+            aria-label="Sign out"
+            title="Sign out"
+            className="hidden sm:inline-flex h-9 items-center justify-center rounded-xl border border-[#EAECF0] bg-white px-2.5 text-xs font-medium text-[#667085] transition hover:bg-gray-50 hover:text-[#101828] cursor-pointer"
+          >
+            Sign out
+          </button>
 
           {/* Mobile Menu Toggle */}
           <button
@@ -151,6 +180,18 @@ export default function DashboardNavbar({ user, onOpenSearch, notificationCount 
                 </NavLink>
               </li>
             ))}
+            <li>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  handleSignOut();
+                }}
+                className="w-full rounded-xl px-3 py-2 text-left text-sm text-[#B42318] hover:bg-red-50"
+              >
+                Sign out
+              </button>
+            </li>
           </ul>
         </nav>
       )}

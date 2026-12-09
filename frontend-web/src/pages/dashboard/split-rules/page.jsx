@@ -21,11 +21,12 @@ export default function SplitRules() {
     deleteSplitRule,
   } = useOutletContext();
 
-  const { splitRules, salaryIncome } = dashboardState;
+  const { splitRules, salaryIncome, wallets, beneficiaries } = dashboardState;
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRule, setEditingRule] = useState(null);
+  const [actionError, setActionError] = useState("");
 
   const filteredRules = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -50,9 +51,26 @@ export default function SplitRules() {
     setModalOpen(true);
   };
 
+  const handleToggleRule = async (ruleId) => {
+    setActionError("");
+    try {
+      await toggleSplitRuleStatus(ruleId);
+    } catch (err) {
+      setActionError(err?.message || "Unable to update split rule status.");
+    }
+  };
+
+  const handleDeleteRule = async (ruleId) => {
+    setActionError("");
+    try {
+      await deleteSplitRule(ruleId);
+    } catch (err) {
+      setActionError(err?.message || "Unable to delete split rule.");
+    }
+  };
+
   return (
     <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 pb-12 sm:px-6 lg:px-10">
-      {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-medium text-[#101828]">
@@ -77,13 +95,20 @@ export default function SplitRules() {
         </button>
       </div>
 
-      {/* Allocation Baseline & Progress Card */}
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs sm:text-sm text-red-700"
+        >
+          {actionError}
+        </div>
+      )}
+
       <SplitAllocationSummary
         rules={splitRules}
         monthlySalary={salaryIncome.monthlySalary}
       />
 
-      {/* All Salary Rules Table Card */}
       <section className="rounded-2xl border border-[#EAECF0] bg-white p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-sm sm:text-base font-medium text-[#101828]">
@@ -137,7 +162,6 @@ export default function SplitRules() {
           </div>
         </div>
 
-        {/* Desktop Table */}
         <div className="mt-4 hidden md:block overflow-x-auto">
           <table className="w-full min-w-[720px] text-left">
             <thead>
@@ -162,10 +186,10 @@ export default function SplitRules() {
                 <tr>
                   <td colSpan={7} className="py-12 text-center">
                     <p className="text-sm font-semibold text-[#101828]">
-                      No split rules found
+                      No split rules yet
                     </p>
                     <p className="mt-1 text-xs text-[#667085]">
-                      Adjust your filter or create a new salary split rule.
+                      Create a rule to route incoming salary funds automatically.
                     </p>
                   </td>
                 </tr>
@@ -218,7 +242,7 @@ export default function SplitRules() {
                         <div className="flex items-center justify-end gap-2">
                           <button
                             type="button"
-                            onClick={() => toggleSplitRuleStatus(rule.id)}
+                            onClick={() => handleToggleRule(rule.id)}
                             aria-label={isPaused ? `Resume ${rule.name}` : `Pause ${rule.name}`}
                             title={isPaused ? "Resume rule" : "Pause rule"}
                             className="rounded-lg p-1.5 text-[#475467] transition hover:bg-gray-100 hover:text-[#101828] cursor-pointer"
@@ -250,7 +274,7 @@ export default function SplitRules() {
 
                           <button
                             type="button"
-                            onClick={() => deleteSplitRule(rule.id)}
+                            onClick={() => handleDeleteRule(rule.id)}
                             aria-label={`Delete ${rule.name}`}
                             title="Delete rule"
                             className="rounded-lg p-1.5 text-[#F04438] transition hover:bg-red-50 cursor-pointer"
@@ -269,15 +293,14 @@ export default function SplitRules() {
           </table>
         </div>
 
-        {/* Mobile Stacked Cards */}
         <div className="mt-4 space-y-3 md:hidden">
           {filteredRules.length === 0 ? (
             <div className="py-8 text-center">
               <p className="text-sm font-semibold text-[#101828]">
-                No split rules found
+                No split rules yet
               </p>
               <p className="mt-1 text-xs text-[#667085]">
-                Adjust your filter or create a new salary split rule.
+                Create a rule to route incoming salary funds automatically.
               </p>
             </div>
           ) : (
@@ -319,7 +342,7 @@ export default function SplitRules() {
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => toggleSplitRuleStatus(rule.id)}
+                        onClick={() => handleToggleRule(rule.id)}
                         className="font-medium text-[#33A7F5]"
                       >
                         {isPaused ? "Resume" : "Pause"}
@@ -333,7 +356,7 @@ export default function SplitRules() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => deleteSplitRule(rule.id)}
+                        onClick={() => handleDeleteRule(rule.id)}
                         className="font-medium text-[#F04438]"
                       >
                         Delete
@@ -357,8 +380,8 @@ export default function SplitRules() {
           isOpen={modalOpen}
           initialRule={editingRule}
           existingRules={splitRules}
-          walletOptions={dashboardState.destinationWallets}
-          beneficiaryOptions={dashboardState.beneficiaries}
+          walletOptions={wallets}
+          beneficiaryOptions={beneficiaries}
           monthlySalary={salaryIncome.monthlySalary}
           onClose={() => setModalOpen(false)}
           onSave={saveSplitRule}

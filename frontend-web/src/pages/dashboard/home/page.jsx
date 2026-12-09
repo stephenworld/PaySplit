@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useOutletContext } from "react-router";
 import Modal from "../../../components/Modal";
+import { AuthAlert, AuthSubmitButton } from "../../../components/auth/AuthFormFields";
 import ConfigurePartitionsModal from "../../../components/dashboard/ConfigurePartitionsModal";
 import CreateWalletModal from "../../../components/dashboard/CreateWalletModal";
 import {
@@ -9,11 +10,9 @@ import {
 } from "../../../components/dashboard/DashboardCharts";
 import DashboardHero from "../../../components/dashboard/DashboardHero";
 import TransactionDetailsDrawer from "../../../components/dashboard/transactions/TransactionDetailsDrawer";
+import { transactionsService } from "../../../services/transactionsService";
 import {
   DATE_RANGE_OPTIONS,
-  INITIAL_CASH_FLOW_SERIES,
-  INITIAL_NOTIFICATIONS,
-  computeRuleMonthlyAmount,
   computeSplitSummary,
   formatNaira,
 } from "../dashboardData";
@@ -27,13 +26,14 @@ const ACTIVITY_TABS = [
 export default function DashboardHome() {
   const {
     dashboardState,
+    banks,
     searchQuery,
     setSearchQuery,
     addWallet,
     saveBeneficiary,
     saveSplitRule,
     completePartitionSetup,
-    toggleDemoPopulatedState,
+    recordSalaryDeposit,
   } = useOutletContext();
 
   const [hideBalance, setHideBalance] = useState(false);
@@ -42,130 +42,124 @@ export default function DashboardHome() {
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [partitionWizardOpen, setPartitionWizardOpen] = useState(false);
   const [accountDetailsOpen, setAccountDetailsOpen] = useState(false);
+  const [depositModalOpen, setDepositModalOpen] = useState(false);
+  const [depositAmount, setDepositAmount] = useState("");
+  const [depositError, setDepositError] = useState("");
+  const [depositBusy, setDepositBusy] = useState(false);
   const [selectedTxn, setSelectedTxn] = useState(null);
-  const [exportNotice, setExportNotice] = useState(false);
+  const [statusNotice, setStatusNotice] = useState("");
 
-  const isActive = dashboardState.partitionsConfigured;
+  const {
+    user,
+    salaryIncome,
+    salaryBalance,
+    splitAllocation,
+    walletsMonthlyAllocation,
+    beneficiariesMonthlyAllocation,
+    remainingSalary,
+    partitionsConfigured,
+    linkedPaymentMethod,
+    nextSplitRun,
+    fundStatus,
+    wallets,
+    beneficiaries,
+    splitRules,
+    recentActivities,
+    cashFlowSeries,
+    notifications,
+  } = dashboardState;
 
   const splitSummary = useMemo(
-    () =>
-      computeSplitSummary(
-        dashboardState.splitRules,
-        dashboardState.salaryIncome.monthlySalary,
-      ),
-    [dashboardState.splitRules, dashboardState.salaryIncome.monthlySalary],
+    () => computeSplitSummary(splitRules, salaryIncome.monthlySalary),
+    [splitRules, salaryIncome.monthlySalary],
   );
-
-  const activeWallets = isActive
-    ? dashboardState.destinationWallets
-    : dashboardState.wallets;
 
   const totalInWallets = useMemo(
     () =>
-      activeWallets.reduce(
-        (sum, wallet) => sum + (Number(wallet.balance) || 0),
-        0,
-      ),
-    [activeWallets],
+      wallets.reduce((sum, wallet) => sum + (Number(wallet.balance) || 0), 0),
+    [wallets],
   );
 
-  const partitionTotals = useMemo(() => {
-    if (!isActive) {
-      return {
-        walletsMonthly: totalInWallets,
-        beneficiariesMonthly: 0,
-        remaining: dashboardState.salaryBalance,
-        remainingPercentLabel: "-% Left",
-      };
-    }
-
-    const walletsMonthly = splitSummary.activeRules
-      .filter((r) => r.destinationType === "wallet")
-      .reduce(
-        (sum, r) =>
-          sum +
-          computeRuleMonthlyAmount(
-            r,
-            dashboardState.salaryIncome.monthlySalary,
-          ),
-        0,
-      );
-    const beneficiariesMonthly = splitSummary.activeRules
-      .filter((r) => r.destinationType === "beneficiary")
-      .reduce(
-        (sum, r) =>
-          sum +
-          computeRuleMonthlyAmount(
-            r,
-            dashboardState.salaryIncome.monthlySalary,
-          ),
-        0,
-      );
-    const leftPct = Math.max(0, 100 - splitSummary.allocationPercent);
-
-    return {
-      walletsMonthly,
-      beneficiariesMonthly,
-      remaining: splitSummary.remainder,
-      remainingPercentLabel: `${leftPct}% Left`,
-    };
-  }, [
-    isActive,
-    totalInWallets,
-    dashboardState.salaryBalance,
-    dashboardState.salaryIncome.monthlySalary,
-    splitSummary,
-  ]);
-
-  const rawActivities = isActive
-    ? dashboardState.transactions.slice(0, 5)
-    : dashboardState.activities;
+  const remainingPercentLabel =
+    salaryIncome.monthlySalary > 0
+      ? `${Math.max(0, 100 - splitSummary.allocationPercent)}% Left`
+      : "-% Left";
 
   const filteredActivities = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return rawActivities.filter((item) => {
-      const normalizedType =
-        item.type === "wallets"
-          ? "wallet"
-          : item.type === "beneficiaries"
-            ? "beneficiary"
-            : item.type;
+    return recentActivities.filter((item) => {
       const matchesTab =
-        activityTab === "all" ? true : normalizedType === activityTab;
+        activityTab === "all" ? true : item.type === activityTab;
       const matchesQuery =
         !query ||
         item.destination.toLowerCase().includes(query) ||
         item.category.toLowerCase().includes(query);
       return matchesTab && matchesQuery;
     });
-  }, [rawActivities, activityTab, searchQuery]);
+  }, [recentActivities, activityTab, searchQuery]);
 
-  const handleExport = () => {
-    setExportNotice(true);
-    window.setTimeout(() => setExportNotice(false), 3000);
+  const showNotice = (message) => {
+    setStatusNotice(message);
+    window.setTimeout(() => setStatusNotice(""), 3500);
+  };
+
+  const handleExport = async () => {
+    try {
+      await transactionsService.exportCsv({
+        filename: "paysplit-dashboard-statement.csv",
+      });
+      showNotice("Statement exported as CSV.");
+    } catch (err) {
+      showNotice(err?.message || "Unable to export statement.");
+    }
+  };
+
+  const handleDepositSubmit = async (e) => {
+    e.preventDefault();
+    const numeric = Number(depositAmount);
+    if (Number.isNaN(numeric) || numeric <= 0) {
+      setDepositError("Enter a deposit amount greater than zero.");
+      return;
+    }
+
+    setDepositBusy(true);
+    setDepositError("");
+    try {
+      await recordSalaryDeposit({
+        amount: numeric,
+        source: salaryIncome.employer || undefined,
+      });
+      setDepositAmount("");
+      setDepositModalOpen(false);
+      showNotice("Salary deposit recorded and active split rules executed.");
+    } catch (err) {
+      setDepositError(err?.message || "Unable to record deposit.");
+    } finally {
+      setDepositBusy(false);
+    }
   };
 
   return (
     <div className="pb-12">
       <DashboardHero
-        user={dashboardState.user}
-        notifications={INITIAL_NOTIFICATIONS}
+        user={user}
+        notifications={notifications}
         onExport={handleExport}
         onCreateWallet={() => setWalletModalOpen(true)}
       />
 
       <div className="mx-auto max-w-[1440px] space-y-6 px-4 pt-6 sm:px-6 lg:px-10">
-        {exportNotice && (
+        {statusNotice && (
           <div
             role="status"
             className="rounded-xl border border-[#D1E9FF] bg-[#EFF8FF] px-4 py-2.5 text-xs sm:text-sm text-[#0B5A91]"
           >
-            Dashboard summary snapshot prepared for export.
+            {statusNotice}
           </div>
         )}
 
         {/* Setup / Onboarding Banner */}
-        {(!dashboardState.onboardingCompleted || !isActive) && (
+        {(!user.onboardingCompleted || !partitionsConfigured) && (
           <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[#EAECF0] bg-white px-5 py-4 sm:flex-row sm:items-center">
             <div className="flex items-start sm:items-center gap-3.5">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D1E9FF] bg-[#EFF8FF] text-[#33A7F5]">
@@ -185,12 +179,12 @@ export default function DashboardHome() {
               <div>
                 <h2 className="text-sm sm:text-base font-semibold text-[#101828]">
                   <span className="text-[#33A7F5]">Complete</span>{" "}
-                  {dashboardState.onboardingCompleted
+                  {user.onboardingCompleted
                     ? "Salary Partition Setup"
                     : "Onboarding"}
                 </h2>
                 <p className="mt-0.5 text-xs sm:text-sm text-[#667085]">
-                  {dashboardState.onboardingCompleted
+                  {user.onboardingCompleted
                     ? "Configure your income source, payment method, wallets, and split rules in 5 quick steps."
                     : "Verify your account to unlock splitting and get a dedicated account number"}
                 </p>
@@ -206,7 +200,7 @@ export default function DashboardHome() {
                 Configure Partitions
               </button>
 
-              {!dashboardState.onboardingCompleted && (
+              {!user.onboardingCompleted && (
                 <Link
                   to="/dashboard/onboarding"
                   className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#33A7F5] px-5 py-2.5 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5]"
@@ -225,26 +219,28 @@ export default function DashboardHome() {
           <div className="lg:col-span-3 space-y-2 px-1">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs sm:text-sm text-[#475467]">
-                {isActive ? "Total Revenue" : "Salary Account Balance"}
+                Salary Account Balance
               </p>
               <button
                 type="button"
-                onClick={toggleDemoPopulatedState}
-                className="text-[11px] font-medium text-[#667085] hover:text-[#33A7F5] underline underline-offset-2 cursor-pointer"
+                onClick={() => {
+                  setDepositAmount(
+                    salaryIncome.monthlySalary > 0
+                      ? String(salaryIncome.monthlySalary)
+                      : "",
+                  );
+                  setDepositModalOpen(true);
+                }}
+                className="text-xs font-medium text-[#33A7F5] hover:underline cursor-pointer"
               >
-                {isActive ? "View empty state" : "Preview active state"}
+                + Record Deposit
               </button>
             </div>
             <div className="flex items-center gap-2.5">
               <p className="text-3xl sm:text-[34px] font-semibold tracking-tight text-[#101828]">
                 {hideBalance
                   ? "₦••••••"
-                  : formatNaira(
-                      isActive
-                        ? dashboardState.salaryIncome.monthlySalary
-                        : dashboardState.salaryBalance,
-                      { decimals: isActive ? 0 : 2 },
-                    )}
+                  : formatNaira(salaryBalance, { decimals: 2 })}
               </p>
               <button
                 type="button"
@@ -271,11 +267,10 @@ export default function DashboardHome() {
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              {isActive ? (
+              {linkedPaymentMethod?.label ? (
                 <>
                   <span className="text-[#667085]">
-                    {dashboardState.linkedPaymentMethod?.label ||
-                      "Direct deposit via Access Bank PLC"}
+                    {linkedPaymentMethod.label}
                   </span>
                   <button
                     type="button"
@@ -288,9 +283,7 @@ export default function DashboardHome() {
               ) : (
                 <>
                   <span className="text-[#667085]">
-                    {dashboardState.user.maskedAccountNumber}{" "}
-                    {dashboardState.user.firstName}{" "}
-                    {dashboardState.user.lastName}
+                    {user.maskedAccountNumber} {user.firstName} {user.lastName}
                   </span>
                   <button
                     type="button"
@@ -318,18 +311,20 @@ export default function DashboardHome() {
                 </span>
               </div>
               <p className="mt-3 text-xl sm:text-2xl font-semibold text-[#101828]">
-                {formatNaira(isActive ? splitSummary.allocated : dashboardState.splitAllocation, {
-                  decimals: isActive ? 0 : 1,
+                {formatNaira(splitAllocation, {
+                  decimals: splitAllocation > 0 ? 0 : 1,
                 })}
               </p>
               <div className="mt-2.5 flex items-center justify-between text-xs text-[#667085]">
                 <span>
-                  {isActive
-                    ? `${splitSummary.activeRules.length} active rules`
+                  {splitSummary.activeRules.length > 0
+                    ? `${splitSummary.activeRules.length} active rule${splitSummary.activeRules.length === 1 ? "" : "s"}`
                     : "No set rule"}
                 </span>
                 <span className="font-medium text-[#12B76A]">
-                  {isActive ? `↑ ${splitSummary.allocationPercent}%` : "↑ -"}
+                  {splitSummary.allocationPercent > 0
+                    ? `↑ ${splitSummary.allocationPercent}%`
+                    : "↑ -"}
                 </span>
               </div>
             </Link>
@@ -346,13 +341,15 @@ export default function DashboardHome() {
                 </span>
               </div>
               <p className="mt-3 text-xl sm:text-2xl font-semibold text-[#101828]">
-                {formatNaira(totalInWallets, { decimals: isActive ? 0 : 1 })}
+                {formatNaira(totalInWallets, {
+                  decimals: totalInWallets > 0 ? 0 : 1,
+                })}
               </p>
               <div className="mt-2.5 flex items-center justify-between text-xs">
                 <span className="text-[#667085]">Active wallets</span>
                 <span className="font-medium text-[#101828]">
-                  {activeWallets.length > 0
-                    ? `${activeWallets.length} active`
+                  {wallets.length > 0
+                    ? `${wallets.length} active`
                     : "No wallet created"}
                 </span>
               </div>
@@ -370,20 +367,18 @@ export default function DashboardHome() {
                 </span>
               </div>
               <p className="mt-3 text-xl sm:text-2xl font-semibold text-[#101828]">
-                {isActive
-                  ? dashboardState.nextSplitRun || "Nov 25, 2026"
-                  : dashboardState.nextSplitRun || "-"}
+                {nextSplitRun || "-"}
               </p>
               <div className="mt-2.5 flex items-center justify-between text-xs">
                 <span className="text-[#667085]">Fund Status:</span>
                 <span
                   className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                    isActive || dashboardState.onboardingCompleted
+                    fundStatus === "Ready"
                       ? "bg-[#ECFDF3] text-[#027A48]"
                       : "bg-[#FEF3F2] text-[#B42318]"
                   }`}
                 >
-                  {isActive ? "Ready" : dashboardState.fundStatus}
+                  {fundStatus}
                 </span>
               </div>
             </Link>
@@ -395,21 +390,23 @@ export default function DashboardHome() {
           <div className="lg:col-span-8">
             <CashFlowCard
               totalAmount={
-                isActive
-                  ? dashboardState.salaryIncome.monthlySalary
+                salaryIncome.monthlySalary > 0
+                  ? salaryIncome.monthlySalary
                   : totalInWallets
               }
               dateRange={dateRange}
               onDateRangeChange={setDateRange}
-              series={isActive ? INITIAL_CASH_FLOW_SERIES : []}
+              series={cashFlowSeries}
             />
           </div>
           <div className="lg:col-span-4">
             <SalaryPartitionCard
-              remaining={partitionTotals.remaining}
-              walletsTotal={partitionTotals.walletsMonthly}
-              beneficiariesTotal={partitionTotals.beneficiariesMonthly}
-              remainingPercentLabel={partitionTotals.remainingPercentLabel}
+              remaining={
+                salaryIncome.monthlySalary > 0 ? remainingSalary : salaryBalance
+              }
+              walletsTotal={walletsMonthlyAllocation}
+              beneficiariesTotal={beneficiariesMonthlyAllocation}
+              remainingPercentLabel={remainingPercentLabel}
             />
           </div>
         </div>
@@ -505,10 +502,8 @@ export default function DashboardHome() {
                     filteredActivities.map((item) => (
                       <tr
                         key={item.id}
-                        onClick={() => item.reference && setSelectedTxn(item)}
-                        className={`border-b border-[#F2F4F7] text-xs sm:text-sm text-[#344054] last:border-b-0 ${
-                          item.reference ? "hover:bg-[#F9FAFB] cursor-pointer" : ""
-                        }`}
+                        onClick={() => setSelectedTxn(item)}
+                        className="border-b border-[#F2F4F7] text-xs sm:text-sm text-[#344054] last:border-b-0 hover:bg-[#F9FAFB] cursor-pointer"
                       >
                         <td
                           className="py-3 pl-3"
@@ -556,7 +551,7 @@ export default function DashboardHome() {
               </Link>
             </div>
 
-            {activeWallets.length === 0 ? (
+            {wallets.length === 0 ? (
               <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
                 <p className="text-sm font-semibold text-[#101828]">
                   No wallet yet
@@ -575,7 +570,7 @@ export default function DashboardHome() {
             ) : (
               <div className="mt-4 flex flex-1 flex-col justify-between gap-4">
                 <ul className="space-y-2.5">
-                  {activeWallets.slice(0, 4).map((wallet) => (
+                  {wallets.slice(0, 4).map((wallet) => (
                     <li key={wallet.id}>
                       <Link
                         to="/dashboard/destinations"
@@ -621,10 +616,11 @@ export default function DashboardHome() {
       {partitionWizardOpen && (
         <ConfigurePartitionsModal
           isOpen={partitionWizardOpen}
-          initialSalaryIncome={dashboardState.salaryIncome}
-          existingWallets={dashboardState.destinationWallets}
-          existingBeneficiaries={dashboardState.beneficiaries}
-          existingRules={dashboardState.splitRules}
+          banks={banks}
+          initialSalaryIncome={salaryIncome}
+          existingWallets={wallets}
+          existingBeneficiaries={beneficiaries}
+          existingRules={splitRules}
           onClose={() => setPartitionWizardOpen(false)}
           onCreateWallet={addWallet}
           onSaveBeneficiary={saveBeneficiary}
@@ -632,6 +628,62 @@ export default function DashboardHome() {
           onComplete={completePartitionSetup}
         />
       )}
+
+      {/* Record Salary Deposit Modal */}
+      <Modal
+        isOpen={depositModalOpen}
+        onClose={() => setDepositModalOpen(false)}
+        ariaLabel="Record salary deposit"
+        className="max-w-[420px] p-6 sm:p-7"
+      >
+        <h2 className="text-lg font-semibold text-[#101828]">
+          Record Salary Deposit
+        </h2>
+        <p className="mt-1 text-xs sm:text-sm text-[#667085]">
+          Credit your salary account and automatically execute all active split
+          rules in priority order.
+        </p>
+
+        <AuthAlert variant="error" message={depositError} />
+
+        <form onSubmit={handleDepositSubmit} noValidate className="mt-5 space-y-4">
+          <div>
+            <label
+              htmlFor="record-deposit-amount"
+              className="mb-1.5 block text-xs font-medium text-[#344054]"
+            >
+              Deposit Amount (₦)
+            </label>
+            <input
+              id="record-deposit-amount"
+              type="number"
+              min="1"
+              disabled={depositBusy}
+              value={depositAmount}
+              onChange={(e) => {
+                setDepositAmount(e.target.value);
+                if (depositError) setDepositError("");
+              }}
+              placeholder="e.g 850000"
+              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+            />
+          </div>
+
+          <div className="flex gap-3">
+            <button
+              type="button"
+              disabled={depositBusy}
+              onClick={() => setDepositModalOpen(false)}
+              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <AuthSubmitButton isLoading={depositBusy} loadingText="Processing...">
+              Deposit &amp; Split
+            </AuthSubmitButton>
+          </div>
+        </form>
+      </Modal>
 
       {/* Account Details Modal */}
       <Modal
@@ -644,7 +696,7 @@ export default function DashboardHome() {
           Salary Account Details
         </h2>
         <p className="mt-1 text-xs sm:text-sm text-[#667085]">
-          {dashboardState.onboardingCompleted
+          {user.onboardingCompleted
             ? "Use these details to route your salary deposits into PaySplit."
             : "Complete KYC verification to activate your dedicated deposit number."}
         </p>
@@ -653,27 +705,25 @@ export default function DashboardHome() {
           <div className="flex justify-between gap-4">
             <dt className="text-[#667085]">Account Name</dt>
             <dd className="font-medium text-[#101828]">
-              {dashboardState.user.firstName} {dashboardState.user.lastName}
+              {user.firstName} {user.lastName}
             </dd>
           </div>
           <div className="flex justify-between gap-4">
             <dt className="text-[#667085]">Account Number</dt>
             <dd className="font-medium text-[#101828]">
-              {dashboardState.onboardingCompleted
-                ? dashboardState.user.accountNumber
-                : dashboardState.user.maskedAccountNumber}
+              {user.onboardingCompleted
+                ? user.accountNumber
+                : user.maskedAccountNumber}
             </dd>
           </div>
           <div className="flex justify-between gap-4">
             <dt className="text-[#667085]">Partner Bank</dt>
-            <dd className="font-medium text-[#101828]">
-              {dashboardState.user.bankName}
-            </dd>
+            <dd className="font-medium text-[#101828]">{user.bankName}</dd>
           </div>
         </dl>
 
         <div className="mt-5 flex gap-3">
-          {!dashboardState.onboardingCompleted && (
+          {!user.onboardingCompleted && (
             <Link
               to="/dashboard/onboarding"
               onClick={() => setAccountDetailsOpen(false)}

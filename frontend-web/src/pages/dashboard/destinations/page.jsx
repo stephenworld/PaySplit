@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useOutletContext } from "react-router";
 import CreateWalletModal from "../../../components/dashboard/CreateWalletModal";
 import BeneficiaryModal from "../../../components/dashboard/destinations/BeneficiaryModal";
@@ -13,35 +13,12 @@ import {
 } from "../../../components/dashboard/destinations/WalletViews";
 import SplitRuleModal from "../../../components/dashboard/split-rules/SplitRuleModal";
 import TransactionDetailsDrawer from "../../../components/dashboard/transactions/TransactionDetailsDrawer";
-
-function downloadReceiptCsv(txn) {
-  const csv = [
-    "Reference,Destination,Type,Category,Date,Status,Amount",
-    [
-      txn.reference,
-      `"${txn.destination.replace(/"/g, '""')}"`,
-      txn.destinationType,
-      txn.category,
-      `"${txn.date}"`,
-      txn.status,
-      txn.direction === "inflow" ? txn.amount : -txn.amount,
-    ].join(","),
-  ].join("\n");
-
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${txn.reference.toLowerCase()}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
+import { transactionsService } from "../../../services/transactionsService";
 
 export default function Destinations() {
   const {
     dashboardState,
+    banks,
     addWallet,
     moveWalletFunds,
     saveBeneficiary,
@@ -51,13 +28,15 @@ export default function Destinations() {
   } = useOutletContext();
 
   const {
-    destinationWallets,
+    wallets,
     beneficiaries,
     splitRules,
-    transactions,
+    recentActivities,
     salaryIncome,
+    salaryBalance,
   } = dashboardState;
 
+  const [transactions, setTransactions] = useState(recentActivities);
   const [activeTab, setActiveTab] = useState("wallets");
   const [selectedWalletId, setSelectedWalletId] = useState(null);
   const [selectedBeneficiaryId, setSelectedBeneficiaryId] = useState(null);
@@ -72,10 +51,28 @@ export default function Destinations() {
   const [ruleModalSeed, setRuleModalSeed] = useState(null);
   const [selectedTxn, setSelectedTxn] = useState(null);
   const [statusMessage, setStatusMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    transactionsService
+      .list({ limit: 50 })
+      .then((res) => {
+        if (!cancelled && res?.items) {
+          setTransactions(res.items);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setTransactions(recentActivities);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [recentActivities]);
 
   const selectedWallet = useMemo(
-    () => destinationWallets.find((w) => w.id === selectedWalletId) ?? null,
-    [destinationWallets, selectedWalletId],
+    () => wallets.find((w) => w.id === selectedWalletId) ?? null,
+    [wallets, selectedWalletId],
   );
 
   const selectedBeneficiary = useMemo(
@@ -83,21 +80,33 @@ export default function Destinations() {
     [beneficiaries, selectedBeneficiaryId],
   );
 
-  const findLinkedRule = (targetName) =>
-    splitRules.find((rule) =>
-      rule.destination.toLowerCase().includes(targetName.toLowerCase()),
+  const findWalletRule = (wallet) =>
+    splitRules.find(
+      (rule) =>
+        rule.destinationType === "wallet" && rule.walletId === wallet.id,
+    ) ?? null;
+
+  const findBeneficiaryRule = (beneficiary) =>
+    splitRules.find(
+      (rule) =>
+        rule.destinationType === "beneficiary" &&
+        rule.beneficiaryId === beneficiary.id,
     ) ?? null;
 
   const showStatus = (msg) => {
+    setErrorMessage("");
     setStatusMessage(msg);
-    window.setTimeout(() => setStatusMessage(""), 3000);
+    window.setTimeout(() => setStatusMessage(""), 3500);
+  };
+
+  const handleActionError = (err, fallback) => {
+    setErrorMessage(err?.message || fallback);
   };
 
   const detailLabel = selectedWallet?.name ?? selectedBeneficiary?.name ?? null;
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 pb-12 sm:px-6 lg:px-10">
-      {/* Header & Breadcrumb */}
       <div>
         <h1 className="text-xl sm:text-2xl font-medium text-[#101828]">
           Destinations
@@ -128,6 +137,15 @@ export default function Destinations() {
         </nav>
       </div>
 
+      {errorMessage && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs sm:text-sm text-red-700"
+        >
+          {errorMessage}
+        </div>
+      )}
+
       {statusMessage && (
         <div
           role="status"
@@ -137,12 +155,11 @@ export default function Destinations() {
         </div>
       )}
 
-      {/* Main Content Card */}
       <div className="rounded-3xl border border-[#EAECF0] bg-white p-5 sm:p-6">
         {selectedWallet ? (
           <WalletDetailView
             wallet={selectedWallet}
-            linkedRule={findLinkedRule(selectedWallet.name)}
+            linkedRule={findWalletRule(selectedWallet)}
             transactions={transactions}
             onBack={() => setSelectedWalletId(null)}
             onEditWallet={(wallet) => {
@@ -155,9 +172,9 @@ export default function Destinations() {
                 existingRule ?? {
                   name: `${wallet.name} Split`,
                   destinationType: "wallet",
-                  destination: `${wallet.name} (wallet)`,
+                  walletId: wallet.id,
                   method: "percentage",
-                  value: wallet.linkedRulePercent || 10,
+                  value: "",
                 },
               );
             }}
@@ -166,30 +183,42 @@ export default function Destinations() {
         ) : selectedBeneficiary ? (
           <BeneficiaryDetailView
             beneficiary={selectedBeneficiary}
-            linkedRule={findLinkedRule(selectedBeneficiary.name)}
+            linkedRule={findBeneficiaryRule(selectedBeneficiary)}
             transactions={transactions}
             onBack={() => setSelectedBeneficiaryId(null)}
-            onToggleStatus={toggleBeneficiaryStatus}
+            onToggleStatus={async (id) => {
+              try {
+                await toggleBeneficiaryStatus(id);
+              } catch (err) {
+                handleActionError(err, "Unable to update beneficiary status.");
+              }
+            }}
             onReconfigureRule={(beneficiary, existingRule) => {
               setRuleModalSeed(
                 existingRule ?? {
                   name: `${beneficiary.name} Allowance`,
                   destinationType: "beneficiary",
-                  destination: `${beneficiary.name} (${beneficiary.bankName})`,
+                  beneficiaryId: beneficiary.id,
                   method: "percentage",
-                  value: beneficiary.linkedRulePercent || 10,
+                  value: "",
                 },
               );
             }}
-            onExportTransfer={(txn) => {
-              downloadReceiptCsv(txn);
-              showStatus(`Exported receipt ${txn.reference}.`);
+            onExportTransfer={async (txn) => {
+              try {
+                await transactionsService.exportCsv({
+                  search: txn.reference,
+                  filename: `${txn.reference.toLowerCase()}.csv`,
+                });
+                showStatus(`Exported receipt ${txn.reference}.`);
+              } catch (err) {
+                handleActionError(err, "Unable to export receipt.");
+              }
             }}
             onSelectTransaction={setSelectedTxn}
           />
         ) : (
           <div className="space-y-5">
-            {/* Top Bar: Wallets / Beneficiary Toggle + Primary CTA */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div
                 role="tablist"
@@ -246,7 +275,7 @@ export default function Destinations() {
 
             {activeTab === "wallets" ? (
               <WalletOverviewSection
-                wallets={destinationWallets}
+                wallets={wallets}
                 transactions={transactions}
                 onCreateWallet={() => {
                   setEditingWallet(null);
@@ -267,15 +296,27 @@ export default function Destinations() {
                   setEditingBeneficiary(item);
                   setBeneficiaryModalOpen(true);
                 }}
-                onToggleStatus={toggleBeneficiaryStatus}
-                onDeleteBeneficiary={deleteBeneficiary}
+                onToggleStatus={async (id) => {
+                  try {
+                    await toggleBeneficiaryStatus(id);
+                  } catch (err) {
+                    handleActionError(err, "Unable to toggle beneficiary.");
+                  }
+                }}
+                onDeleteBeneficiary={async (id) => {
+                  try {
+                    await deleteBeneficiary(id);
+                    showStatus("Beneficiary removed.");
+                  } catch (err) {
+                    handleActionError(err, "Unable to delete beneficiary.");
+                  }
+                }}
               />
             )}
           </div>
         )}
       </div>
 
-      {/* Create / Edit Wallet Modal */}
       {walletModalOpen && (
         <CreateWalletModal
           key={editingWallet?.id ?? "new-wallet"}
@@ -285,8 +326,8 @@ export default function Destinations() {
             setWalletModalOpen(false);
             setEditingWallet(null);
           }}
-          onCreate={(payload) => {
-            const result = addWallet(payload);
+          onCreate={async (payload) => {
+            const result = await addWallet(payload);
             showStatus(
               payload.id
                 ? `Updated wallet "${payload.name}".`
@@ -295,10 +336,11 @@ export default function Destinations() {
             return result;
           }}
           onCreateAndRule={(wallet) => {
+            if (!wallet?.id) return;
             setRuleModalSeed({
               name: `${wallet.name} Rule`,
               destinationType: "wallet",
-              destination: `${wallet.name} (wallet)`,
+              walletId: wallet.id,
               method: "fixed",
               value: "",
             });
@@ -306,31 +348,31 @@ export default function Destinations() {
         />
       )}
 
-      {/* Move Wallet Funds Modal */}
       {moveModalWallet && (
         <MoveFundsModal
           isOpen={Boolean(moveModalWallet)}
           wallet={moveModalWallet}
+          salaryBalance={salaryBalance}
           onClose={() => setMoveModalWallet(null)}
-          onMove={(movePayload) => {
-            moveWalletFunds(movePayload);
+          onMove={async (movePayload) => {
+            await moveWalletFunds(movePayload);
             showStatus("Funds transfer recorded successfully.");
           }}
         />
       )}
 
-      {/* Add / Edit Beneficiary Modal */}
       {beneficiaryModalOpen && (
         <BeneficiaryModal
           key={editingBeneficiary?.id ?? "new-ben"}
           isOpen={beneficiaryModalOpen}
+          banks={banks}
           initialBeneficiary={editingBeneficiary}
           onClose={() => {
             setBeneficiaryModalOpen(false);
             setEditingBeneficiary(null);
           }}
-          onSave={(payload) => {
-            const result = saveBeneficiary(payload);
+          onSave={async (payload) => {
+            const result = await saveBeneficiary(payload);
             showStatus(
               payload.id
                 ? `Updated beneficiary "${payload.name}".`
@@ -339,10 +381,11 @@ export default function Destinations() {
             return result;
           }}
           onSaveAndCreateRule={(beneficiary) => {
+            if (!beneficiary?.id) return;
             setRuleModalSeed({
               name: `${beneficiary.name} Split`,
               destinationType: "beneficiary",
-              destination: `${beneficiary.name} (${beneficiary.bankName})`,
+              beneficiaryId: beneficiary.id,
               method: "fixed",
               value: "",
             });
@@ -350,31 +393,39 @@ export default function Destinations() {
         />
       )}
 
-      {/* Linked / Quick Create Split Rule Modal */}
       {ruleModalSeed && (
         <SplitRuleModal
-          key={ruleModalSeed.id ?? ruleModalSeed.destination}
+          key={
+            ruleModalSeed.id ??
+            `${ruleModalSeed.destinationType}-${ruleModalSeed.walletId || ruleModalSeed.beneficiaryId}`
+          }
           isOpen={Boolean(ruleModalSeed)}
           initialRule={ruleModalSeed}
           existingRules={splitRules}
-          walletOptions={destinationWallets}
+          walletOptions={wallets}
           beneficiaryOptions={beneficiaries}
           monthlySalary={salaryIncome.monthlySalary}
           onClose={() => setRuleModalSeed(null)}
-          onSave={(rulePayload) => {
-            saveSplitRule(rulePayload);
+          onSave={async (rulePayload) => {
+            await saveSplitRule(rulePayload);
             showStatus(`Split rule "${rulePayload.name}" saved.`);
           }}
         />
       )}
 
-      {/* Transaction Details Drawer */}
       <TransactionDetailsDrawer
         transaction={selectedTxn}
         onClose={() => setSelectedTxn(null)}
-        onExportReceipt={(txn) => {
-          downloadReceiptCsv(txn);
-          showStatus(`Exported receipt ${txn.reference}.`);
+        onExportReceipt={async (txn) => {
+          try {
+            await transactionsService.exportCsv({
+              search: txn.reference,
+              filename: `${txn.reference.toLowerCase()}.csv`,
+            });
+            showStatus(`Exported receipt ${txn.reference}.`);
+          } catch (err) {
+            handleActionError(err, "Unable to export receipt.");
+          }
         }}
       />
     </div>

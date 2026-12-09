@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AuthSubmitButton } from "../../auth/AuthFormFields";
+import { AuthAlert, AuthSubmitButton } from "../../auth/AuthFormFields";
 
 const COUNTRY_OPTIONS = [
   { name: "Nigeria", dialCode: "+234" },
@@ -15,7 +15,7 @@ const NIGERIA_METHODS = [
     label: "Bank Verification Number (BVN)",
     shortLabel: "BVN",
     placeholder: "e.g., 22234918239",
-    hint: "Dial *565*0# on your registered mobile number to check BVN. Your identifier is strictly encrypted and transmitted via secure TLS to the approved verification provider. It is never logged in plaintext.",
+    hint: "Dial *565*0# on your registered mobile number to check BVN. Your identifier is strictly encrypted and transmitted via secure TLS to the approved verification provider.",
   },
   {
     id: "nin",
@@ -48,6 +48,7 @@ const INTERNATIONAL_METHODS = [
  */
 export function ProfileBasicsStep({ values, onChange, onContinue }) {
   const [phoneError, setPhoneError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const handleCountryChange = (event) => {
     const selectedCountry = event.target.value;
@@ -58,15 +59,23 @@ export function ProfileBasicsStep({ values, onChange, onContinue }) {
     });
   };
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
-    const digits = values.phone.replace(/\D/g, "");
+    const digits = (values.phone || "").replace(/\D/g, "");
     if (digits.length < 7) {
       setPhoneError("Please enter a valid mobile phone number.");
       return;
     }
+
+    setSubmitting(true);
     setPhoneError("");
-    onContinue();
+    try {
+      await onContinue();
+    } catch (err) {
+      setPhoneError(err?.message || "Could not save profile basics.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -88,6 +97,7 @@ export function ProfileBasicsStep({ values, onChange, onContinue }) {
           </label>
           <select
             id="onboarding-country"
+            disabled={submitting}
             value={values.country}
             onChange={handleCountryChange}
             className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-3 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
@@ -119,6 +129,7 @@ export function ProfileBasicsStep({ values, onChange, onContinue }) {
             </label>
             <select
               id="onboarding-dial-code"
+              disabled={submitting}
               value={values.dialCode}
               onChange={(e) => onChange({ dialCode: e.target.value })}
               className="border-r border-gray-200 bg-white px-3 py-3 text-sm text-[#475467] outline-none cursor-pointer"
@@ -133,6 +144,7 @@ export function ProfileBasicsStep({ values, onChange, onContinue }) {
             <input
               id="onboarding-phone"
               type="tel"
+              disabled={submitting}
               value={values.phone}
               onChange={(e) => {
                 onChange({ phone: e.target.value });
@@ -149,7 +161,13 @@ export function ProfileBasicsStep({ values, onChange, onContinue }) {
         </div>
       </div>
 
-      <AuthSubmitButton className="mt-12 sm:mt-16">Continue</AuthSubmitButton>
+      <AuthSubmitButton
+        isLoading={submitting}
+        loadingText="Saving..."
+        className="mt-12 sm:mt-16"
+      >
+        Continue
+      </AuthSubmitButton>
     </form>
   );
 }
@@ -159,6 +177,8 @@ export function ProfileBasicsStep({ values, onChange, onContinue }) {
  */
 export function IdentityVerificationStep({ values, onChange, onVerify }) {
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
   const methods =
     values.region === "nigeria" ? NIGERIA_METHODS : INTERNATIONAL_METHODS;
   const activeMethod =
@@ -175,9 +195,9 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
     setError("");
   };
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
-    const cleaned = values.idNumber.trim();
+    const cleaned = (values.idNumber || "").trim();
     if (values.region === "nigeria") {
       if (!/^\d{11}$/.test(cleaned)) {
         setError(`Please enter a valid 11-digit ${activeMethod.shortLabel}.`);
@@ -188,8 +208,15 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
       return;
     }
 
+    setSubmitting(true);
     setError("");
-    onVerify(activeMethod);
+    try {
+      await onVerify(activeMethod);
+    } catch (err) {
+      setError(err?.message || "Failed to initiate identity verification.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -202,7 +229,6 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
         country.
       </p>
 
-      {/* Region Radio Cards */}
       <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
         {[
           {
@@ -221,6 +247,7 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
             <button
               key={option.id}
               type="button"
+              disabled={submitting}
               onClick={() => handleRegionSelect(option.id)}
               aria-pressed={selected}
               className={`flex items-start justify-between rounded-xl border p-3.5 text-left transition cursor-pointer ${
@@ -251,7 +278,6 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
         })}
       </div>
 
-      {/* Method Tabs */}
       <div className="mt-5">
         <p className="text-xs font-medium text-[#344054]">
           Select Identity Verification Method{" "}
@@ -265,6 +291,7 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
               <button
                 key={method.id}
                 type="button"
+                disabled={submitting}
                 onClick={() => {
                   onChange({ method: method.id, idNumber: "" });
                   setError("");
@@ -282,7 +309,6 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
         </div>
       </div>
 
-      {/* Identifier Input */}
       <div className="mt-4">
         <label htmlFor="onboarding-id-number" className="sr-only">
           {activeMethod.label}
@@ -290,6 +316,7 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
         <input
           id="onboarding-id-number"
           type="text"
+          disabled={submitting}
           value={values.idNumber}
           onChange={(e) => {
             onChange({ idNumber: e.target.value });
@@ -309,7 +336,11 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
         </p>
       </div>
 
-      <AuthSubmitButton className="mt-8">
+      <AuthSubmitButton
+        isLoading={submitting}
+        loadingText={`Sending ${activeMethod.shortLabel} OTP...`}
+        className="mt-8"
+      >
         Verify {activeMethod.shortLabel}
       </AuthSubmitButton>
     </form>
@@ -317,12 +348,13 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
 }
 
 /**
- * Step 3: Biometric Liveness Verification with webcam preview & fallback frame.
+ * Step 3: Biometric Liveness Verification with webcam capture & API submission.
  */
 export function BiometricLivenessStep({ onCapture }) {
   const videoRef = useRef(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [capturing, setCapturing] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     let activeStream = null;
@@ -358,12 +390,31 @@ export function BiometricLivenessStep({ onCapture }) {
     };
   }, []);
 
-  const handleTakeShot = () => {
+  const handleTakeShot = async () => {
     setCapturing(true);
-    window.setTimeout(() => {
+    setError("");
+    let snapshotData = null;
+
+    if (cameraActive && videoRef.current) {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = videoRef.current.videoWidth || 320;
+        canvas.height = videoRef.current.videoHeight || 240;
+        const ctx = canvas.getContext("2d");
+        ctx?.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+        snapshotData = canvas.toDataURL("image/jpeg", 0.7);
+      } catch {
+        snapshotData = null;
+      }
+    }
+
+    try {
+      await onCapture?.(snapshotData);
+    } catch (err) {
+      setError(err?.message || "Liveness verification failed. Please retry.");
+    } finally {
       setCapturing(false);
-      onCapture?.();
-    }, 550);
+    }
   };
 
   return (
@@ -375,7 +426,8 @@ export function BiometricLivenessStep({ onCapture }) {
         Ensure you are in good lighting. Look directly into the camera frame.
       </p>
 
-      {/* Camera Oval Viewport */}
+      <AuthAlert variant="error" message={error} />
+
       <div className="relative mt-6 flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_center,#F9FAFB_0%,#EEF2F6_100%)]">
         <video
           ref={videoRef}
@@ -402,7 +454,6 @@ export function BiometricLivenessStep({ onCapture }) {
           </div>
         )}
 
-        {/* Green Liveness Ring Overlay */}
         <div
           aria-hidden="true"
           className={`pointer-events-none relative z-10 h-40 w-40 sm:h-48 sm:w-48 rounded-full border-[3.5px] transition-all ${
@@ -421,7 +472,7 @@ export function BiometricLivenessStep({ onCapture }) {
         type="button"
         onClick={handleTakeShot}
         isLoading={capturing}
-        loadingText="Checking liveness..."
+        loadingText="Verifying liveness..."
         className="mt-5"
         disabled={capturing}
       >

@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import logo from "../assets/logo.png";
+import { useAuth } from "../context/AuthContext";
 import Button from "./Button";
 import { ArrowRight } from "./Svg";
 
@@ -11,6 +13,7 @@ const navLinks = [
 
 export default function Navigation({ onOpenAuth }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const { isAuthenticated, user, logout } = useAuth();
 
   return (
     <nav className="relative z-30 font-[Inter] text-white py-6 sm:py-8">
@@ -40,16 +43,39 @@ export default function Navigation({ onOpenAuth }) {
 
         {/* Desktop Action Buttons */}
         <div className="hidden md:flex items-center justify-end gap-3 lg:gap-6 text-sm lg:text-base shrink-0 md:flex-1">
-          <Button
-            title="Login"
-            onClick={() => onOpenAuth?.("login")}
-            style="bg-transparent px-3 py-2 text-white/90 hover:text-white"
-          />
-          <Button
-            title="Get Started"
-            onClick={() => onOpenAuth?.("signup")}
-            style="bg-[#33A7F5] hover:bg-[#2696e3] font-medium px-5 py-2.5"
-          />
+          {isAuthenticated ? (
+            <>
+              <button
+                type="button"
+                onClick={logout}
+                className="bg-transparent px-3 py-2 text-white/80 hover:text-white transition cursor-pointer"
+              >
+                Sign out
+              </button>
+              <Link
+                to="/dashboard"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#33A7F5] hover:bg-[#2696e3] font-medium px-5 py-2.5 text-white transition"
+              >
+                <span>{user?.firstName ? `${user.firstName}'s Dashboard` : "Dashboard"}</span>
+                <ArrowRight />
+              </Link>
+            </>
+          ) : (
+            <>
+              <Button
+                title="Login"
+                icon={<ArrowRight />}
+                onClick={() => onOpenAuth?.("login")}
+                style="bg-transparent px-3 py-2 text-white/90 hover:text-white"
+              />
+              <Button
+                title="Get Started"
+                icon={<ArrowRight />}
+                onClick={() => onOpenAuth?.("signup")}
+                style="bg-[#33A7F5] hover:bg-[#2696e3] font-medium px-5 py-2.5"
+              />
+            </>
+          )}
         </div>
 
         {/* Mobile Menu Toggle */}
@@ -90,24 +116,49 @@ export default function Navigation({ onOpenAuth }) {
           </ul>
 
           <div className="mt-5 pt-4 border-t border-white/10 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-            <Button
-              title="Login"
-              icon={<ArrowRight />}
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenAuth?.("login");
-              }}
-              style="w-full sm:w-auto justify-center border border-white/15 py-2.5 px-4 hover:bg-white/5"
-            />
-            <Button
-              title="Get Started"
-              icon={<ArrowRight />}
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenAuth?.("signup");
-              }}
-              style="w-full sm:w-auto justify-center bg-[#33A7F5] hover:bg-[#2696e3] font-medium py-2.5 px-5"
-            />
+            {isAuthenticated ? (
+              <>
+                <Link
+                  to="/dashboard"
+                  onClick={() => setMenuOpen(false)}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#33A7F5] hover:bg-[#2696e3] font-medium py-2.5 px-5 text-white transition"
+                >
+                  <span>Dashboard</span>
+                  <ArrowRight />
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    logout();
+                  }}
+                  className="rounded-xl border border-white/15 py-2.5 px-4 text-white hover:bg-white/5 cursor-pointer"
+                >
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <>
+                <Button
+                  title="Login"
+                  icon={<ArrowRight />}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenAuth?.("login");
+                  }}
+                  style="w-full sm:w-auto justify-center border border-white/15 py-2.5 px-4 hover:bg-white/5"
+                />
+                <Button
+                  title="Get Started"
+                  icon={<ArrowRight />}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenAuth?.("signup");
+                  }}
+                  style="w-full sm:w-auto justify-center bg-[#33A7F5] hover:bg-[#2696e3] font-medium py-2.5 px-5"
+                />
+              </>
+            )}
           </div>
         </div>
       )}

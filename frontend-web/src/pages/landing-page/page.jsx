@@ -1,10 +1,22 @@
+import { useState } from "react";
+import { useSearchParams } from "react-router";
 import Navigation from "../../components/Navigation";
 import heroLaptop from "../../assets/hero-laptop.png";
 import AuthModal from "./auth/AuthModal";
-import { useState } from "react";
 
 export default function LandingPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [authStep, setAuthStep] = useState(null);
+  const nextPath = searchParams.get("next") || "/dashboard";
+  const activeAuthStep = authStep ?? searchParams.get("auth");
+
+  const handleCloseModal = () => {
+    setAuthStep(null);
+    if (searchParams.has("auth") || searchParams.has("next")) {
+      setSearchParams({}, { replace: true });
+    }
+  };
+
   return (
     <section className="font-[Arimo] px-5 sm:px-[5%] min-h-screen flex flex-col justify-between overflow-x-hidden bg-[radial-gradient(31%_106%_at_67%_112%,rgba(51,167,245,0.23)_0%,rgba(51,167,245,0.172275)_45%,rgba(51,167,245,0)_100%),radial-gradient(37%_110%_at_13%_115%,rgba(51,167,245,0.31)_0%,rgba(51,167,245,0)_100%),linear-gradient(90deg,#000000_0%,#121212_100%)]">
       <Navigation onOpenAuth={(step) => setAuthStep(step)} />
@@ -73,11 +85,12 @@ export default function LandingPage() {
         </div>
       </div>
 
-      {authStep && (
+      {activeAuthStep && (
         <AuthModal
-          key={authStep}
-          initialMode={authStep}
-          onClose={() => setAuthStep(null)}
+          key={activeAuthStep}
+          initialMode={activeAuthStep}
+          nextPath={nextPath}
+          onClose={handleCloseModal}
         />
       )}
     </section>

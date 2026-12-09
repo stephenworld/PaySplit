@@ -2,13 +2,12 @@ import { useEffect, useState } from "react";
 import Modal from "../Modal";
 import { AuthAlert } from "../auth/AuthFormFields";
 import {
-  NIGERIAN_BANKS,
   PARTITION_WIZARD_STEPS,
   WALLET_ACCENT_OPTIONS,
   computeRuleMonthlyAmount,
   formatNaira,
-  resolveBankAccountName,
 } from "../../pages/dashboard/dashboardData";
+import { destinationsService } from "../../services/destinationsService";
 
 const PAYDAY_OPTIONS = ["1st", "5th", "15th", "20th", "25th", "28th", "30th"];
 const CATEGORIES = [
@@ -75,6 +74,7 @@ function formatCardNumber(raw) {
  */
 export default function ConfigurePartitionsModal({
   isOpen,
+  banks = [],
   initialSalaryIncome,
   existingWallets = [],
   existingBeneficiaries = [],
@@ -86,14 +86,17 @@ export default function ConfigurePartitionsModal({
   onComplete,
 }) {
   const [step, setStep] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
   // Step 1: Income
   const [employer, setEmployer] = useState(
-    initialSalaryIncome?.employer ?? "Talent Nation",
+    initialSalaryIncome?.employer ?? "",
   );
   const [monthlySalary, setMonthlySalary] = useState(
-    String(initialSalaryIncome?.monthlySalary ?? 850000),
+    initialSalaryIncome?.monthlySalary > 0
+      ? String(initialSalaryIncome.monthlySalary)
+      : "",
   );
   const [expectedPayday, setExpectedPayday] = useState(
     initialSalaryIncome?.expectedPayday ?? "28th",
@@ -124,16 +127,18 @@ export default function ConfigurePartitionsModal({
   const [benNarration, setBenNarration] = useState("");
   const [benResolvedName, setBenResolvedName] = useState("");
   const [benResolving, setBenResolving] = useState(false);
+  const [benLookupError, setBenLookupError] = useState("");
   const [createdBeneficiary, setCreatedBeneficiary] = useState(null);
 
   // Step 5: Split Rule
   const [ruleName, setRuleName] = useState("");
   const [rulePriority, setRulePriority] = useState(10);
   const [ruleDestType, setRuleDestType] = useState("wallet");
-  const [ruleDestination, setRuleDestination] = useState(
-    existingWallets[0]
-      ? `${existingWallets[0].name} (wallet)`
-      : "Rent & Housing (wallet)",
+  const [selectedWalletId, setSelectedWalletId] = useState(
+    existingWallets[0]?.id ? String(existingWallets[0].id) : "",
+  );
+  const [selectedBeneficiaryId, setSelectedBeneficiaryId] = useState(
+    existingBeneficiaries[0]?.id ? String(existingBeneficiaries[0].id) : "",
   );
   const [ruleMethod, setRuleMethod] = useState("fixed");
   const [ruleValue, setRuleValue] = useState("");
@@ -141,15 +146,30 @@ export default function ConfigurePartitionsModal({
   useEffect(() => {
     const digits = benAccount.replace(/\D/g, "");
     if (!benBank || digits.length !== 10) return undefined;
+
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      if (cancelled) return;
-      setBenResolvedName(resolveBankAccountName(benBank, digits) || "");
-      setBenResolving(false);
-    }, 300);
+    destinationsService
+      .resolveBankAccount({ bankName: benBank, accountNumber: digits })
+      .then((res) => {
+        if (!cancelled) {
+          setBenResolvedName(res?.accountName || "");
+          setBenLookupError("");
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setBenResolvedName("");
+          setBenLookupError(
+            err?.message || "Account could not be verified for this bank.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setBenResolving(false);
+      });
+
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
   }, [benBank, benAccount]);
 
@@ -158,10 +178,13 @@ export default function ConfigurePartitionsModal({
     WALLET_ACCENT_OPTIONS[0];
 
   const walletChoices = createdWallet
-    ? [createdWallet, ...existingWallets]
+    ? [createdWallet, ...existingWallets.filter((w) => w.id !== createdWallet.id)]
     : existingWallets;
   const beneficiaryChoices = createdBeneficiary
-    ? [createdBeneficiary, ...existingBeneficiaries]
+    ? [
+        createdBeneficiary,
+        ...existingBeneficiaries.filter((b) => b.id !== createdBeneficiary.id),
+      ]
     : existingBeneficiaries;
 
   const goStep = (nextStep) => {
@@ -216,7 +239,7 @@ export default function ConfigurePartitionsModal({
     goStep(2);
   };
 
-  const handleStep3Submit = (e) => {
+  const handleStep3Submit = async (e) => {
     e.preventDefault();
     if (!walletName.trim()) {
       setError("Wallet name is required.");
@@ -228,22 +251,30 @@ export default function ConfigurePartitionsModal({
       return;
     }
 
-    const created = onCreateWallet?.({
-      name: walletName.trim(),
-      category: walletCategory,
-      targetAmount: noTarget ? 0 : targetNum,
-      noTarget,
-      accent: walletAccent,
-    });
-    if (created) {
-      setCreatedWallet(created);
-      setRuleDestType("wallet");
-      setRuleDestination(`${created.name} (wallet)`);
+    setSubmitting(true);
+    setError("");
+    try {
+      const created = await onCreateWallet?.({
+        name: walletName.trim(),
+        category: walletCategory,
+        targetAmount: noTarget ? 0 : targetNum,
+        noTarget,
+        accent: walletAccent,
+      });
+      if (created) {
+        setCreatedWallet(created);
+        setRuleDestType("wallet");
+        setSelectedWalletId(String(created.id));
+      }
+      goStep(3);
+    } catch (err) {
+      setError(err?.message || "Could not create wallet.");
+    } finally {
+      setSubmitting(false);
     }
-    goStep(3);
   };
 
-  const handleStep4Submit = (e) => {
+  const handleStep4Submit = async (e) => {
     e.preventDefault();
     if (!benBank) {
       setError("Please select a bank name.");
@@ -253,86 +284,131 @@ export default function ConfigurePartitionsModal({
       setError("Account number must be exactly 10 digits.");
       return;
     }
-
-    const verifiedName =
-      benResolvedName ||
-      resolveBankAccountName(benBank, benAccount) ||
-      "Verified Recipient";
-    const savedBen = onSaveBeneficiary?.({
-      name: verifiedName,
-      bankName: benBank,
-      accountNumber: benAccount,
-      category: benCategory,
-      narration: benNarration.trim(),
-    });
-    if (savedBen) {
-      setCreatedBeneficiary(savedBen);
+    if (!benResolvedName) {
+      setError(benLookupError || "Please verify a valid 10-digit bank account.");
+      return;
     }
-    goStep(4);
+
+    setSubmitting(true);
+    setError("");
+    try {
+      const savedBen = await onSaveBeneficiary?.({
+        name: benResolvedName,
+        bankName: benBank,
+        accountNumber: benAccount,
+        category: benCategory,
+        narration: benNarration.trim(),
+      });
+      if (savedBen) {
+        setCreatedBeneficiary(savedBen);
+        setSelectedBeneficiaryId(String(savedBen.id));
+      }
+      goStep(4);
+    } catch (err) {
+      setError(err?.message || "Could not save beneficiary.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleStep5Submit = (e) => {
+  const handleStep5Submit = async (e) => {
     e.preventDefault();
-    const salaryNum =
-      Number(String(monthlySalary).replace(/[^\d.]/g, "")) || 850000;
-    if (!ruleName.trim()) {
-      setError("Rule name is required.");
-      return;
-    }
-    const numericVal = Number(ruleValue);
-    if (Number.isNaN(numericVal) || numericVal <= 0) {
-      setError("Enter an allocation amount or percentage greater than zero.");
-      return;
-    }
-    if (ruleMethod === "percentage" && numericVal > 100) {
-      setError("Percentage allocation cannot exceed 100%.");
-      return;
-    }
+    const salaryNum = Number(String(monthlySalary).replace(/[^\d.]/g, "")) || 0;
 
-    const activeAllocated = existingRules
-      .filter((r) => r.status === "active")
-      .reduce((sum, r) => sum + computeRuleMonthlyAmount(r, salaryNum), 0);
-    const projected =
-      ruleMethod === "percentage"
-        ? Math.round((salaryNum * numericVal) / 100)
-        : numericVal;
+    setSubmitting(true);
+    setError("");
+    try {
+      const hasRuleInput = ruleName.trim() || ruleValue;
+      if (hasRuleInput) {
+        if (!ruleName.trim()) {
+          setError("Rule name is required.");
+          setSubmitting(false);
+          return;
+        }
+        if (ruleDestType === "wallet" && !selectedWalletId) {
+          setError("Select a wallet for this rule or create one in Step 3.");
+          setSubmitting(false);
+          return;
+        }
+        if (ruleDestType === "beneficiary" && !selectedBeneficiaryId) {
+          setError("Select a beneficiary for this rule or add one in Step 4.");
+          setSubmitting(false);
+          return;
+        }
 
-    if (projected > Math.max(0, salaryNum - activeAllocated)) {
-      setError(
-        `Exceeds unallocated salary balance (${formatNaira(Math.max(0, salaryNum - activeAllocated), { decimals: 0 })} available).`,
-      );
-      return;
+        const numericVal = Number(ruleValue);
+        if (Number.isNaN(numericVal) || numericVal <= 0) {
+          setError("Enter an allocation amount or percentage greater than zero.");
+          setSubmitting(false);
+          return;
+        }
+        if (ruleMethod === "percentage" && numericVal > 100) {
+          setError("Percentage allocation cannot exceed 100%.");
+          setSubmitting(false);
+          return;
+        }
+
+        if (salaryNum > 0) {
+          const activeAllocated = existingRules
+            .filter((r) => r.status === "active")
+            .reduce((sum, r) => sum + computeRuleMonthlyAmount(r, salaryNum), 0);
+          const projected =
+            ruleMethod === "percentage"
+              ? Math.round((salaryNum * numericVal) / 100)
+              : numericVal;
+
+          if (projected > Math.max(0, salaryNum - activeAllocated)) {
+            setError(
+              `Exceeds unallocated salary balance (${formatNaira(Math.max(0, salaryNum - activeAllocated), { decimals: 0 })} available).`,
+            );
+            setSubmitting(false);
+            return;
+          }
+        }
+
+        await onSaveRule?.({
+          name: ruleName.trim(),
+          priority: Number(rulePriority),
+          destinationType: ruleDestType,
+          walletId: ruleDestType === "wallet" ? Number(selectedWalletId) : null,
+          beneficiaryId:
+            ruleDestType === "beneficiary"
+              ? Number(selectedBeneficiaryId)
+              : null,
+          method: ruleMethod,
+          value: numericVal,
+        });
+      }
+
+      if (salaryNum > 0 && employer.trim()) {
+        await onComplete?.({
+          salaryUpdates: {
+            employer: employer.trim(),
+            monthlySalary: salaryNum,
+            expectedPayday,
+          },
+          paymentMethod:
+            paymentType === "bank" && bankName
+              ? {
+                  type: "bank",
+                  provider: bankName,
+                  last4: bankAccountNumber.slice(-4),
+                }
+              : cardNumber
+                ? {
+                    type: "card",
+                    provider: "Debit Card",
+                    last4: cardNumber.replace(/\D/g, "").slice(-4),
+                  }
+                : null,
+        });
+      }
+      onClose?.();
+    } catch (err) {
+      setError(err?.message || "Could not complete partition setup.");
+    } finally {
+      setSubmitting(false);
     }
-
-    onSaveRule?.({
-      name: ruleName.trim(),
-      priority: Number(rulePriority),
-      destinationType: ruleDestType,
-      destination: ruleDestination,
-      method: ruleMethod,
-      value: numericVal,
-    });
-
-    onComplete?.({
-      salaryUpdates: {
-        employer: employer.trim(),
-        monthlySalary: salaryNum,
-        expectedPayday,
-      },
-      paymentMethod:
-        paymentType === "bank" && bankName
-          ? {
-              type: "bank",
-              provider: bankName,
-              label: `Direct deposit via ${bankName}`,
-            }
-          : {
-              type: "card",
-              provider: "Debit Card",
-              label: "Direct debit via linked card",
-            },
-    });
-    onClose?.();
   };
 
   return (
@@ -386,7 +462,7 @@ export default function ConfigurePartitionsModal({
 
               <button
                 type="button"
-                disabled={!isCompleted}
+                disabled={!isCompleted || submitting}
                 onClick={() => isCompleted && goStep(idx)}
                 className={`relative z-10 flex h-9 w-9 items-center justify-center rounded-xl border transition ${
                   isHighlighted
@@ -436,7 +512,7 @@ export default function ConfigurePartitionsModal({
                 setEmployer(e.target.value);
                 if (error) setError("");
               }}
-              placeholder="Talent Nation"
+              placeholder="e.g. Acme Technologies"
               className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
             />
           </div>
@@ -455,6 +531,7 @@ export default function ConfigurePartitionsModal({
                   id="wizard-salary"
                   type="number"
                   min="0"
+                  placeholder="e.g. 500000"
                   value={monthlySalary}
                   onChange={(e) => {
                     setMonthlySalary(e.target.value);
@@ -694,7 +771,7 @@ export default function ConfigurePartitionsModal({
                   className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
                 >
                   <option value="">Select bank</option>
-                  {NIGERIAN_BANKS.map((bank) => (
+                  {banks.map((bank) => (
                     <option key={bank} value={bank}>
                       {bank}
                     </option>
@@ -762,6 +839,7 @@ export default function ConfigurePartitionsModal({
               <input
                 id="wizard-wallet-name"
                 type="text"
+                disabled={submitting}
                 value={walletName}
                 onChange={(e) => {
                   setWalletName(e.target.value);
@@ -781,6 +859,7 @@ export default function ConfigurePartitionsModal({
               </label>
               <select
                 id="wizard-wallet-category"
+                disabled={submitting}
                 value={walletCategory}
                 onChange={(e) => setWalletCategory(e.target.value)}
                 className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
@@ -804,7 +883,7 @@ export default function ConfigurePartitionsModal({
                 id="wizard-wallet-target"
                 type="number"
                 min="0"
-                disabled={noTarget}
+                disabled={noTarget || submitting}
                 value={noTarget ? "" : walletTarget}
                 onChange={(e) => {
                   setWalletTarget(e.target.value);
@@ -817,6 +896,7 @@ export default function ConfigurePartitionsModal({
                 <input
                   type="checkbox"
                   checked={noTarget}
+                  disabled={submitting}
                   onChange={(e) => {
                     setNoTarget(e.target.checked);
                     if (error) setError("");
@@ -842,6 +922,7 @@ export default function ConfigurePartitionsModal({
                 />
                 <select
                   id="wizard-wallet-accent"
+                  disabled={submitting}
                   value={walletAccent}
                   onChange={(e) => setWalletAccent(e.target.value)}
                   className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-3.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
@@ -856,19 +937,29 @@ export default function ConfigurePartitionsModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 pt-2">
+          <div className="grid grid-cols-3 gap-2.5 pt-2">
             <button
               type="button"
+              disabled={submitting}
               onClick={() => goStep(1)}
               className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
             >
               Go Back
             </button>
             <button
-              type="submit"
-              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+              type="button"
+              disabled={submitting}
+              onClick={() => goStep(3)}
+              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#667085] transition hover:bg-gray-50 cursor-pointer"
             >
-              Next
+              Skip
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
+            >
+              {submitting ? "Saving..." : "Next"}
             </button>
           </div>
         </form>
@@ -890,10 +981,12 @@ export default function ConfigurePartitionsModal({
             </label>
             <select
               id="wizard-ben-bank"
+              disabled={submitting}
               value={benBank}
               onChange={(e) => {
                 const next = e.target.value;
                 setBenBank(next);
+                setBenLookupError("");
                 if (error) setError("");
                 if (next && benAccount.length === 10) {
                   setBenResolving(true);
@@ -905,8 +998,8 @@ export default function ConfigurePartitionsModal({
               }}
               className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
             >
-              <option value="">e.g Access bank</option>
-              {NIGERIAN_BANKS.map((bank) => (
+              <option value="">Select bank</option>
+              {banks.map((bank) => (
                 <option key={bank} value={bank}>
                   {bank}
                 </option>
@@ -927,10 +1020,12 @@ export default function ConfigurePartitionsModal({
                 type="text"
                 inputMode="numeric"
                 maxLength={10}
+                disabled={submitting}
                 value={benAccount}
                 onChange={(e) => {
                   const digits = e.target.value.replace(/\D/g, "").slice(0, 10);
                   setBenAccount(digits);
+                  setBenLookupError("");
                   if (error) setError("");
                   if (benBank && digits.length === 10) {
                     setBenResolving(true);
@@ -956,6 +1051,9 @@ export default function ConfigurePartitionsModal({
                   </span>
                 </p>
               )}
+              {!benResolving && benLookupError && (
+                <p className="mt-1.5 text-xs text-red-600">{benLookupError}</p>
+              )}
             </div>
 
             <div>
@@ -967,6 +1065,7 @@ export default function ConfigurePartitionsModal({
               </label>
               <select
                 id="wizard-ben-category"
+                disabled={submitting}
                 value={benCategory}
                 onChange={(e) => setBenCategory(e.target.value)}
                 className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
@@ -990,6 +1089,7 @@ export default function ConfigurePartitionsModal({
             <input
               id="wizard-ben-narration"
               type="text"
+              disabled={submitting}
               value={benNarration}
               onChange={(e) => setBenNarration(e.target.value)}
               placeholder="e.g., payment for rent"
@@ -997,19 +1097,29 @@ export default function ConfigurePartitionsModal({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3 pt-2">
+          <div className="grid grid-cols-3 gap-2.5 pt-2">
             <button
               type="button"
+              disabled={submitting}
               onClick={() => goStep(2)}
               className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
             >
               Go Back
             </button>
             <button
-              type="submit"
-              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+              type="button"
+              disabled={submitting}
+              onClick={() => goStep(4)}
+              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#667085] transition hover:bg-gray-50 cursor-pointer"
             >
-              Create Split Rule
+              Skip
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || benResolving}
+              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
+            >
+              {submitting ? "Saving..." : "Create Split Rule"}
             </button>
           </div>
         </form>
@@ -1033,12 +1143,13 @@ export default function ConfigurePartitionsModal({
               <input
                 id="wizard-rule-name"
                 type="text"
+                disabled={submitting}
                 value={ruleName}
                 onChange={(e) => {
                   setRuleName(e.target.value);
                   if (error) setError("");
                 }}
-                placeholder="e.g Payment for gbese"
+                placeholder="e.g Rent & Utilities"
                 className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
               />
             </div>
@@ -1052,6 +1163,7 @@ export default function ConfigurePartitionsModal({
               </label>
               <select
                 id="wizard-rule-priority"
+                disabled={submitting}
                 value={rulePriority}
                 onChange={(e) => setRulePriority(Number(e.target.value))}
                 className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
@@ -1087,22 +1199,13 @@ export default function ConfigurePartitionsModal({
                   <button
                     key={opt.id}
                     type="button"
+                    disabled={submitting}
                     onClick={() => {
                       setRuleDestType(opt.id);
-                      if (opt.id === "wallet") {
-                        const firstWal = walletChoices[0];
-                        setRuleDestination(
-                          firstWal
-                            ? `${firstWal.name} (wallet)`
-                            : "Rent & Housing (wallet)",
-                        );
-                      } else {
-                        const firstBen = beneficiaryChoices[0];
-                        setRuleDestination(
-                          firstBen
-                            ? `${firstBen.name} (${firstBen.bankName})`
-                            : "Funke Adebayo (Zenith Bank PLC)",
-                        );
+                      if (opt.id === "wallet" && walletChoices[0]) {
+                        setSelectedWalletId(String(walletChoices[0].id));
+                      } else if (opt.id === "beneficiary" && beneficiaryChoices[0]) {
+                        setSelectedBeneficiaryId(String(beneficiaryChoices[0].id));
                       }
                     }}
                     className={`flex items-start justify-between rounded-xl border p-3 text-left transition cursor-pointer ${
@@ -1146,21 +1249,40 @@ export default function ConfigurePartitionsModal({
             </label>
             <select
               id="wizard-rule-dest"
-              value={ruleDestination}
-              onChange={(e) => setRuleDestination(e.target.value)}
+              disabled={submitting}
+              value={
+                ruleDestType === "wallet"
+                  ? selectedWalletId
+                  : selectedBeneficiaryId
+              }
+              onChange={(e) => {
+                if (ruleDestType === "wallet") {
+                  setSelectedWalletId(e.target.value);
+                } else {
+                  setSelectedBeneficiaryId(e.target.value);
+                }
+              }}
               className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
             >
-              {ruleDestType === "wallet"
-                ? walletChoices.map((w) => (
-                    <option key={w.id} value={`${w.name} (wallet)`}>
+              {ruleDestType === "wallet" ? (
+                walletChoices.length === 0 ? (
+                  <option value="">No wallet created yet</option>
+                ) : (
+                  walletChoices.map((w) => (
+                    <option key={w.id} value={String(w.id)}>
                       {w.name} (current bal: {formatNaira(w.balance, { decimals: 2 })})
                     </option>
                   ))
-                : beneficiaryChoices.map((b) => (
-                    <option key={b.id} value={`${b.name} (${b.bankName})`}>
-                      {b.name} ({b.bankName})
-                    </option>
-                  ))}
+                )
+              ) : beneficiaryChoices.length === 0 ? (
+                <option value="">No beneficiary added yet</option>
+              ) : (
+                beneficiaryChoices.map((b) => (
+                  <option key={b.id} value={String(b.id)}>
+                    {b.name} ({b.bankName})
+                  </option>
+                ))
+              )}
             </select>
           </div>
 
@@ -1177,6 +1299,7 @@ export default function ConfigurePartitionsModal({
                 <button
                   key={m.id}
                   type="button"
+                  disabled={submitting}
                   onClick={() => {
                     setRuleMethod(m.id);
                     if (error) setError("");
@@ -1196,6 +1319,7 @@ export default function ConfigurePartitionsModal({
               type="number"
               min="1"
               step="any"
+              disabled={submitting}
               value={ruleValue}
               onChange={(e) => {
                 setRuleValue(e.target.value);
@@ -1208,9 +1332,12 @@ export default function ConfigurePartitionsModal({
 
           <button
             type="submit"
-            className="w-full rounded-xl bg-[#33A7F5] py-3 text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+            disabled={submitting}
+            className="w-full rounded-xl bg-[#33A7F5] py-3 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
           >
-            Complete Setup &amp; Launch Dashboard
+            {submitting
+              ? "Activating setup..."
+              : "Complete Setup & Launch Dashboard"}
           </button>
         </form>
       )}

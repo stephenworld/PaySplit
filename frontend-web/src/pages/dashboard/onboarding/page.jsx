@@ -4,31 +4,44 @@ import {
   IdentityApprovedModal,
   VerifyIdentityOtpModal,
 } from "../../../components/dashboard/onboarding/OnboardingModals";
-import { ONBOARDING_STEPS } from "../dashboardData";
 import OnboardingStepper from "../../../components/dashboard/onboarding/OnboardingStepper";
 import {
   BiometricLivenessStep,
   IdentityVerificationStep,
   ProfileBasicsStep,
 } from "../../../components/dashboard/onboarding/OnboardingSteps";
+import { onboardingService } from "../../../services/onboardingService";
+import { ONBOARDING_STEPS } from "../dashboardData";
 
 function maskPhone(phone) {
-  const digits = phone.replace(/\D/g, "");
-  if (digits.length < 2) return "*********78";
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (digits.length < 2) return "your registered phone";
   return `*********${digits.slice(-2)}`;
 }
 
 export default function Onboarding() {
   const navigate = useNavigate();
-  const { dashboardState, updateKycDraft, completeOnboarding } =
-    useOutletContext();
+  const { dashboardState, refreshDashboard } = useOutletContext();
+  const { user } = dashboardState;
+
+  const [draft, setDraft] = useState({
+    country: user.country || "Nigeria",
+    dialCode: user.dialCode || "+234",
+    phone: user.phone || "",
+    region: user.kycRegion || "nigeria",
+    method: user.kycMethod || "bvn",
+    idNumber: "",
+  });
 
   const [stepIndex, setStepIndex] = useState(0);
   const [verifyOtpOpen, setVerifyOtpOpen] = useState(false);
+  const [devOtp, setDevOtp] = useState("");
   const [approvedModalOpen, setApprovedModalOpen] = useState(false);
   const [activeMethodLabel, setActiveMethodLabel] = useState("BVN");
 
-  const values = dashboardState.kycData;
+  const updateDraft = (updates) => {
+    setDraft((prev) => ({ ...prev, ...updates }));
+  };
 
   const handlePrevious = () => {
     if (stepIndex > 0) {
@@ -44,15 +57,46 @@ export default function Onboarding() {
     }
   };
 
-  const handleFinishKyc = () => {
+  const handleProfileBasicsSubmit = async () => {
+    await onboardingService.saveProfileBasics({
+      country: draft.country,
+      dialCode: draft.dialCode,
+      phone: draft.phone,
+    });
+    setStepIndex(1);
+  };
+
+  const handleInitiateIdentity = async (method) => {
+    setActiveMethodLabel(method.shortLabel);
+    const res = await onboardingService.initiateIdentity({
+      region: draft.region,
+      method: draft.method,
+      idNumber: draft.idNumber,
+    });
+    setDevOtp(res?.devOtp || "");
+    setVerifyOtpOpen(true);
+  };
+
+  const handleVerifyIdentityCode = async (code) => {
+    await onboardingService.verifyIdentityOtp({ code });
+    setVerifyOtpOpen(false);
+    setDevOtp("");
+    setStepIndex(2);
+  };
+
+  const handleLivenessCapture = async (imageData) => {
+    await onboardingService.completeLiveness({ imageData });
+    setApprovedModalOpen(true);
+  };
+
+  const handleFinishKyc = async () => {
     setApprovedModalOpen(false);
-    completeOnboarding(values);
+    await refreshDashboard();
     navigate("/dashboard");
   };
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-10">
-      {/* Page Header & Breadcrumb */}
       <div className="mb-5">
         <h1 className="text-xl sm:text-2xl font-medium text-[#101828]">
           Complete KYC
@@ -66,7 +110,6 @@ export default function Onboarding() {
         </nav>
       </div>
 
-      {/* Main Two-Panel Card */}
       <div className="grid grid-cols-1 gap-5 rounded-3xl border border-[#EAECF0] bg-white p-4 sm:p-5 lg:grid-cols-12">
         <div className="lg:col-span-4">
           <OnboardingStepper
@@ -76,7 +119,6 @@ export default function Onboarding() {
         </div>
 
         <section className="lg:col-span-8 flex flex-col rounded-2xl border border-[#EAECF0] bg-white p-5 sm:p-7">
-          {/* Top Navigation Bar inside Step Card */}
           <div className="flex items-center justify-between text-xs sm:text-sm">
             <button
               type="button"
@@ -102,49 +144,46 @@ export default function Onboarding() {
             </button>
           </div>
 
-          {/* Step Content */}
           <div className="flex flex-1 items-center">
             {stepIndex === 0 && (
               <ProfileBasicsStep
-                values={values}
-                onChange={updateKycDraft}
-                onContinue={() => setStepIndex(1)}
+                values={draft}
+                onChange={updateDraft}
+                onContinue={handleProfileBasicsSubmit}
               />
             )}
 
             {stepIndex === 1 && (
               <IdentityVerificationStep
-                values={values}
-                onChange={updateKycDraft}
-                onVerify={(method) => {
-                  setActiveMethodLabel(method.shortLabel);
-                  setVerifyOtpOpen(true);
-                }}
+                values={draft}
+                onChange={updateDraft}
+                onVerify={handleInitiateIdentity}
               />
             )}
 
             {stepIndex === 2 && (
-              <BiometricLivenessStep
-                onCapture={() => setApprovedModalOpen(true)}
-              />
+              <BiometricLivenessStep onCapture={handleLivenessCapture} />
             )}
           </div>
         </section>
       </div>
 
-      {/* Step 2 OTP Overlay */}
       <VerifyIdentityOtpModal
         isOpen={verifyOtpOpen}
         methodLabel={activeMethodLabel}
-        maskedPhone={maskPhone(values.phone)}
+        maskedPhone={maskPhone(draft.phone)}
+        devOtp={devOtp}
         onClose={() => setVerifyOtpOpen(false)}
-        onVerified={() => {
-          setVerifyOtpOpen(false);
-          setStepIndex(2);
-        }}
+        onVerifyCode={handleVerifyIdentityCode}
+        onResendCode={() =>
+          onboardingService.initiateIdentity({
+            region: draft.region,
+            method: draft.method,
+            idNumber: draft.idNumber,
+          })
+        }
       />
 
-      {/* Step 3 Identity Approved Overlay */}
       <IdentityApprovedModal
         isOpen={approvedModalOpen}
         methodLabel={activeMethodLabel}

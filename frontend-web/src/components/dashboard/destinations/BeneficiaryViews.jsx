@@ -319,10 +319,11 @@ export function BeneficiaryDetailView({
     () =>
       transactions.filter(
         (txn) =>
-          txn.type === "beneficiary" ||
-          txn.destination.toLowerCase().includes(beneficiary.name.toLowerCase()),
+          txn.beneficiaryId === beneficiary.id ||
+          (txn.type === "beneficiary" &&
+            txn.destination.toLowerCase().includes(beneficiary.name.toLowerCase())),
       ),
-    [transactions, beneficiary.name],
+    [transactions, beneficiary.id, beneficiary.name],
   );
 
   return (
