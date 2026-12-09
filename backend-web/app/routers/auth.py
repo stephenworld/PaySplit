@@ -31,11 +31,13 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 def _set_auth_cookie(response: Response, token: str, remember: bool = False) -> None:
     max_age = 60 * 60 * 24 * (30 if remember else 1)
+    is_prod = PAYSPLIT_ENV == "production"
     response.set_cookie(
         key="paysplit_token",
         value=token,
         httponly=True,
-        samesite="lax",
+        samesite="none" if is_prod else "lax",
+        secure=is_prod,
         max_age=max_age,
     )
 
