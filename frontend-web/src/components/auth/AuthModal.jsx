@@ -302,6 +302,8 @@ export default function AuthModal({
       switchMode("verify");
       if (data && typeof data === "object" && data.devOtp) {
         setStatusMessage(`Verification code sent. (Dev OTP: ${data.devOtp})`);
+      } else if (data && typeof data === "object" && data.message) {
+        setStatusMessage(String(data.message));
       }
       return;
     }

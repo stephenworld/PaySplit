@@ -171,7 +171,7 @@ export default function Onboarding() {
       <VerifyIdentityOtpModal
         isOpen={verifyOtpOpen}
         methodLabel={activeMethodLabel}
-        maskedPhone={maskPhone(draft.phone)}
+        verificationTarget={user?.email || maskPhone(draft.phone)}
         devOtp={devOtp}
         onClose={() => setVerifyOtpOpen(false)}
         onVerifyCode={handleVerifyIdentityCode}

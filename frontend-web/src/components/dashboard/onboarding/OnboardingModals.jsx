@@ -12,6 +12,7 @@ export function VerifyIdentityOtpModal({
   isOpen,
   methodLabel = "BVN",
   maskedPhone = "",
+  verificationTarget = "",
   devOtp = "",
   onClose,
   onVerifyCode,
@@ -92,7 +93,7 @@ export function VerifyIdentityOtpModal({
         <p className="mt-1 text-xs sm:text-sm text-[#667085]">
           We&apos;ve sent a code to{" "}
           <span className="font-medium text-[#344054]">
-            {maskedPhone || "your registered phone"}
+            {verificationTarget || maskedPhone || "your registered email"}
           </span>
         </p>
       </div>
