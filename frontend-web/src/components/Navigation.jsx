@@ -42,13 +42,11 @@ export default function Navigation({ onOpenAuth }) {
         <div className="hidden md:flex items-center justify-end gap-3 lg:gap-6 text-sm lg:text-base shrink-0 md:flex-1">
           <Button
             title="Login"
-            icon={<ArrowRight />}
             onClick={() => onOpenAuth?.("login")}
             style="bg-transparent px-3 py-2 text-white/90 hover:text-white"
           />
           <Button
             title="Get Started"
-            icon={<ArrowRight />}
             onClick={() => onOpenAuth?.("signup")}
             style="bg-[#33A7F5] hover:bg-[#2696e3] font-medium px-5 py-2.5"
           />

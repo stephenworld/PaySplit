@@ -1,101 +1,230 @@
 import { useState } from "react";
 import Modal from "../Modal";
-import { AuthField, AuthSubmitButton } from "../auth/AuthFormFields";
+import { AuthAlert } from "../auth/AuthFormFields";
+import { WALLET_ACCENT_OPTIONS } from "../../pages/dashboard/dashboardData";
+
+const WALLET_CATEGORIES = [
+  "Emergency",
+  "Vacation",
+  "Investment",
+  "Savings",
+  "Rent & Housing",
+  "Bills & Utilities",
+];
 
 /**
- * Reusable modal for creating a new PaySplit savings/allocation wallet.
+ * Reusable modal for creating or editing a PaySplit allocation wallet.
  */
-export default function CreateWalletModal({ isOpen, onClose, onCreate }) {
-  const [name, setName] = useState("");
-  const [category, setCategory] = useState("Savings Vault");
-  const [targetAmount, setTargetAmount] = useState("");
+export default function CreateWalletModal({
+  isOpen,
+  initialWallet,
+  onClose,
+  onCreate,
+  onCreateAndRule,
+}) {
+  const isEditing = Boolean(initialWallet);
+
+  const [name, setName] = useState(initialWallet?.name ?? "");
+  const [category, setCategory] = useState(
+    initialWallet?.category ?? "Emergency",
+  );
+  const [targetAmount, setTargetAmount] = useState(
+    initialWallet?.targetAmount ? String(initialWallet.targetAmount) : "",
+  );
+  const [noTarget, setNoTarget] = useState(
+    initialWallet ? initialWallet.targetAmount === 0 : false,
+  );
+  const [accent, setAccent] = useState(initialWallet?.accent ?? "green");
   const [error, setError] = useState("");
 
-  const handleSubmit = (event) => {
-    event.preventDefault();
+  const activeAccent =
+    WALLET_ACCENT_OPTIONS.find((item) => item.id === accent) ??
+    WALLET_ACCENT_OPTIONS[0];
+
+  const handleSave = (triggerRuleFlow) => {
     if (!name.trim()) {
-      setError("Please enter a wallet name.");
+      setError("Wallet name is required.");
       return;
     }
 
-    onCreate?.({
+    const parsedTarget = Number(targetAmount);
+    if (!noTarget && (Number.isNaN(parsedTarget) || parsedTarget <= 0)) {
+      setError("Enter a valid target amount or select No Targeted Amount.");
+      return;
+    }
+
+    const payload = {
+      id: initialWallet?.id,
       name: name.trim(),
       category,
-      targetAmount: Number(targetAmount) || 0,
-    });
-    setName("");
-    setTargetAmount("");
+      targetAmount: noTarget ? 0 : parsedTarget,
+      noTarget,
+      accent,
+    };
+
+    const createdWallet = onCreate?.(payload);
+    if (!isEditing) {
+      setName("");
+      setTargetAmount("");
+      setNoTarget(false);
+    }
     setError("");
     onClose?.();
+
+    if (triggerRuleFlow && onCreateAndRule) {
+      onCreateAndRule(createdWallet ?? payload);
+    }
   };
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      ariaLabel="Create wallet"
-      className="max-w-[440px] p-6 sm:p-7"
+      ariaLabel={isEditing ? "Edit Wallet" : "Create New Wallet"}
+      className="max-w-[490px] p-6 sm:p-7"
     >
-      <h2 className="text-lg sm:text-xl font-semibold text-[#101828]">
-        Create Wallet
+      {/* Subtle Top Header Wash */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-[radial-gradient(ellipse_at_top,rgba(148,163,184,0.14),transparent_72%)]"
+      />
+
+      <h2 className="relative text-center text-lg sm:text-xl font-semibold text-[#101828]">
+        {isEditing ? "Edit Wallet" : "Create New Wallet"}
       </h2>
-      <p className="mt-1 text-xs sm:text-sm text-[#667085]">
-        Set up a dedicated pocket for rent, savings, or recurring bills.
-      </p>
 
-      <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
-        <AuthField
-          id="create-wallet-name"
-          label="Wallet Name"
-          name="walletName"
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            if (error) setError("");
-          }}
-          placeholder="e.g., Emergency Fund"
-          error={error}
-        />
+      <AuthAlert variant="error" message={error} />
 
-        <div>
-          <label
-            htmlFor="create-wallet-category"
-            className="mb-1.5 block text-xs sm:text-sm font-medium text-[#344054]"
-          >
-            Category
-          </label>
-          <select
-            id="create-wallet-category"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 sm:py-3 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
-          >
-            <option value="Savings Vault">Savings Vault</option>
-            <option value="Bills & Utilities">Bills &amp; Utilities</option>
-            <option value="Rent & Housing">Rent &amp; Housing</option>
-            <option value="Investments">Investments</option>
-          </select>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleSave(false);
+        }}
+        noValidate
+        className="relative mt-6 space-y-4"
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label
+              htmlFor="create-wallet-name"
+              className="mb-1.5 block text-xs font-medium text-[#344054]"
+            >
+              Wallet Name <span className="text-[#33A7F5]">*</span>
+            </label>
+            <input
+              id="create-wallet-name"
+              type="text"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (error) setError("");
+              }}
+              placeholder="e.g Children school fees"
+              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="create-wallet-category"
+              className="mb-1.5 block text-xs font-medium text-[#344054]"
+            >
+              Select Category
+            </label>
+            <select
+              id="create-wallet-category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
+            >
+              {WALLET_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="create-wallet-amount"
+              className="mb-1.5 block text-xs font-medium text-[#344054]"
+            >
+              Budget Target Amount (₦)
+            </label>
+            <input
+              id="create-wallet-amount"
+              type="number"
+              min="0"
+              disabled={noTarget}
+              value={noTarget ? "" : targetAmount}
+              onChange={(e) => {
+                setTargetAmount(e.target.value);
+                if (error) setError("");
+              }}
+              placeholder="e.g ₦1,500,000"
+              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 disabled:cursor-not-allowed disabled:bg-gray-50"
+            />
+            <label className="mt-2 inline-flex items-center gap-2 text-xs text-[#475467] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={noTarget}
+                onChange={(e) => {
+                  setNoTarget(e.target.checked);
+                  if (error) setError("");
+                }}
+                className="h-3.5 w-3.5 rounded border-gray-300 accent-[#33A7F5]"
+              />
+              <span>No Targeted Amount</span>
+            </label>
+          </div>
+
+          <div>
+            <label
+              htmlFor="create-wallet-accent"
+              className="mb-1.5 block text-xs font-medium text-[#344054]"
+            >
+              Accent Color
+            </label>
+            <div className="relative flex items-center">
+              <span
+                className="pointer-events-none absolute left-3.5 h-4 w-4 rounded-full"
+                style={{ backgroundColor: activeAccent.swatch }}
+                aria-hidden="true"
+              />
+              <select
+                id="create-wallet-accent"
+                value={accent}
+                onChange={(e) => setAccent(e.target.value)}
+                className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-3.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
+              >
+                {WALLET_ACCENT_OPTIONS.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         </div>
 
-        <AuthField
-          id="create-wallet-amount"
-          label="Initial Allocation (₦)"
-          name="targetAmount"
-          type="number"
-          value={targetAmount}
-          onChange={(e) => setTargetAmount(e.target.value)}
-          placeholder="0.00"
-        />
-
-        <div className="flex items-center gap-3 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
-          >
-            Cancel
-          </button>
-          <AuthSubmitButton>Create Wallet</AuthSubmitButton>
+        {/* Bottom Divider & Actions */}
+        <div className="-mx-6 sm:-mx-7 border-t border-[#EAECF0] px-6 sm:px-7 pt-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <button
+              type="submit"
+              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSave(true)}
+              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+            >
+              {isEditing ? "Save & Edit Rule" : "Create Rule"}
+            </button>
+          </div>
         </div>
       </form>
     </Modal>

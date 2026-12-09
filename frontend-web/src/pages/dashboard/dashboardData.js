@@ -1,16 +1,16 @@
 export const DEFAULT_USER = {
-  firstName: "Paul",
-  lastName: "Clarke",
-  email: "paulclarke@gmail.com",
-  dialCode: "+1",
-  phone: "345 567 4567",
+  firstName: "Stephen",
+  lastName: "Adewale",
+  email: "buildwithstephen@gmail.com",
+  dialCode: "+234",
+  phone: "903 0094 270",
   tier: "Tier 2",
   accountId: "USER0842196",
   memberSince: "January 2024",
   maskedAccountNumber: "*****2345",
   accountNumber: "1029384756",
   bankName: "Providus Bank / PaySplit",
-  avatarInitials: "PC",
+  avatarInitials: "SA",
   avatarUrl: "",
   passwordLastUpdated: "24.04.2024",
 };
@@ -18,7 +18,7 @@ export const DEFAULT_USER = {
 export const INITIAL_SALARY_INCOME = {
   employer: "Talent Nation",
   currency: "NGN",
-  monthlySalary: 850000,
+  monthlySalary: 1500000,
   expectedPayday: "28th",
 };
 
@@ -127,8 +127,146 @@ export const AVAILABLE_WALLETS = [
   { id: "wal-emergency", label: "Emergency Buffer", balance: 220000 },
   { id: "wal-tax", label: "Tax & Compliance Reserve", balance: 0 },
   { id: "wal-trip", label: "Dec Trip Fund", balance: 220000 },
-  { id: "wal-wealth", label: "Wealth Index Pocket", balance: 220000 },
+  { id: "wal-wealth", label: "Wealth Pocket", balance: 220000 },
 ];
+
+export const NIGERIAN_BANKS = [
+  "Access Bank",
+  "Zenith Bank PLC",
+  "GTBank",
+  "Providus Bank",
+  "United Bank for Africa (UBA)",
+  "First Bank of Nigeria",
+];
+
+export const WALLET_ACCENT_OPTIONS = [
+  { id: "green", label: "Green", swatch: "#16A34A" },
+  { id: "red", label: "Coral Red", swatch: "#EF4444" },
+  { id: "purple", label: "Purple", swatch: "#7C3AED" },
+  { id: "blue", label: "Sky Blue", swatch: "#33A7F5" },
+];
+
+export const INITIAL_DESTINATION_WALLETS = [
+  {
+    id: "dest-wal-trip",
+    name: "Dec Trip Fund",
+    category: "Vacation",
+    balance: 220000,
+    totalAllocated: 2610000,
+    totalMovedBack: 1000000,
+    targetAmount: 1500000,
+    progressPercent: 30,
+    accent: "green",
+    createdAt: "Dec 23 2026",
+    linkedRulePercent: 20,
+    lastModified: "Nov, 21 2025",
+  },
+  {
+    id: "dest-wal-emergency",
+    name: "Emergency Buffer",
+    category: "Emergency",
+    balance: 220000,
+    totalAllocated: 1850000,
+    totalMovedBack: 320000,
+    targetAmount: 1500000,
+    progressPercent: 75,
+    accent: "red",
+    createdAt: "Dec 23 2026",
+    linkedRulePercent: 15,
+    lastModified: "Nov, 21 2025",
+  },
+  {
+    id: "dest-wal-wealth",
+    name: "Wealth Pocket",
+    category: "Investment",
+    balance: 220000,
+    totalAllocated: 1940000,
+    totalMovedBack: 0,
+    targetAmount: 1500000,
+    progressPercent: 90,
+    accent: "purple",
+    createdAt: "Dec 23 2026",
+    linkedRulePercent: 15,
+    lastModified: "Nov, 21 2025",
+  },
+];
+
+export const INITIAL_BENEFICIARIES = [
+  {
+    id: "dest-ben-1",
+    name: "Funke Adebayo",
+    bankName: "Zenith Bank PLC",
+    accountNumber: "1029384857",
+    category: "Food & Drinks",
+    nextSplit: "Nov 25th",
+    status: "active",
+    totalAllocated: 2610000,
+    linkedRulePercent: 20,
+    lastModified: "Nov, 21 2025",
+    narration: "Monthly household & food allowance transfer.",
+  },
+  {
+    id: "dest-ben-2",
+    name: "Glory Adebayo",
+    bankName: "Access Bank",
+    accountNumber: "0049281742",
+    category: "Family Support",
+    nextSplit: "Nov 25th",
+    status: "active",
+    totalAllocated: 1440000,
+    linkedRulePercent: 12,
+    lastModified: "Nov, 21 2025",
+    narration: "Monthly family support and upkeep transfer.",
+  },
+  {
+    id: "dest-ben-3",
+    name: "Folashade Adebayo",
+    bankName: "GTBank",
+    accountNumber: "0192837465",
+    category: "Food & Drinks",
+    nextSplit: "Nov 25th",
+    status: "active",
+    totalAllocated: 960000,
+    linkedRulePercent: 10,
+    lastModified: "Nov, 14 2025",
+    narration: "Monthly stipend transfer.",
+  },
+  {
+    id: "dest-ben-4",
+    name: "Ikeja Electric (IKEDC)",
+    bankName: "Providus Bank",
+    accountNumber: "4482019384",
+    category: "Utilities",
+    nextSplit: "Nov 25th",
+    status: "paused",
+    totalAllocated: 550000,
+    linkedRulePercent: 8,
+    lastModified: "Oct, 28 2025",
+    narration: "Prepaid meter electricity allocation.",
+  },
+];
+
+const MOCK_RESOLVED_NAMES = [
+  "Ali Dabbs",
+  "Funke Adebayo",
+  "Chinedu Okafor",
+  "Amina Yusuf",
+  "Tunde Bakare",
+];
+
+export function resolveBankAccountName(bankName, accountNumber) {
+  const digits = String(accountNumber || "").replace(/\D/g, "");
+  if (!bankName || digits.length !== 10) return null;
+  if (digits === "1234567898") return "Ali Dabbs";
+  const index = Number(digits.slice(-2)) % MOCK_RESOLVED_NAMES.length;
+  return MOCK_RESOLVED_NAMES[index];
+}
+
+export function maskAccountNumber(accountNumber) {
+  const clean = String(accountNumber || "");
+  if (clean.length <= 4) return clean;
+  return `*****${clean.slice(-4)}`;
+}
 
 export const SPLIT_RULE_COLORS = [
   "#33A7F5",
@@ -421,11 +559,37 @@ export const ONBOARDING_STEPS = [
   { id: "liveness", label: "Biometrics Liveness" },
 ];
 
+export const PARTITION_WIZARD_STEPS = [
+  { id: "income", title: "Income", subtitle: "Salary Info" },
+  { id: "link", title: "Link Account", subtitle: "Payroll Source" },
+  { id: "wallets", title: "Wallets", subtitle: "Savings Pocket" },
+  { id: "recipients", title: "Recipients", subtitle: "Beneficiary" },
+  { id: "rules", title: "Rules", subtitle: "Split Strategy" },
+];
+
+export const INITIAL_CASH_FLOW_SERIES = [
+  { month: "Jun 25", wallets: 380000, beneficiaries: 230000 },
+  { month: "Jul 25", wallets: 410000, beneficiaries: 210000 },
+  { month: "Aug 25", wallets: 340000, beneficiaries: 260000 },
+  { month: "Sep 25", wallets: 450000, beneficiaries: 195000 },
+  { month: "Oct 25", wallets: 420000, beneficiaries: 225000 },
+  { month: "Nov 25", wallets: 495000, beneficiaries: 245000 },
+  { month: "Dec 25", wallets: 390000, beneficiaries: 222500 },
+  { month: "Jan 25", wallets: 430000, beneficiaries: 205000 },
+  { month: "Feb 25", wallets: 460000, beneficiaries: 215000 },
+];
+
 export const INITIAL_DASHBOARD_STATE = {
   user: DEFAULT_USER,
   salaryIncome: INITIAL_SALARY_INCOME,
   notificationPrefs: INITIAL_NOTIFICATION_PREFS,
   onboardingCompleted: false,
+  partitionsConfigured: false,
+  linkedPaymentMethod: {
+    type: "bank",
+    provider: "Access Bank PLC",
+    label: "Direct deposit via Access Bank PLC",
+  },
   kycData: {
     country: "Nigeria",
     dialCode: "+234",
@@ -439,6 +603,8 @@ export const INITIAL_DASHBOARD_STATE = {
   nextSplitRun: null,
   fundStatus: "Unavailable",
   wallets: [],
+  destinationWallets: INITIAL_DESTINATION_WALLETS,
+  beneficiaries: INITIAL_BENEFICIARIES,
   beneficiariesTotal: 0,
   activities: [],
   splitRules: INITIAL_SPLIT_RULES,

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router";
 import {
   CASH_FLOW_MONTHS,
@@ -9,6 +10,7 @@ const Y_AXIS_TICKS = ["₦65", "₦45", "₦25", "₦0", "-₦25", "-₦45", "-�
 
 /**
  * Salary Allocation & Split Cash Flow coordinate chart card.
+ * Supports both empty first-time grid state and populated dual-bar view with hover tooltip.
  */
 export function CashFlowCard({
   totalAmount = 0,
@@ -17,7 +19,11 @@ export function CashFlowCard({
   onDateRangeChange,
   series = [],
 }) {
-  const hasSeriesData = series.some((point) => point.wallets > 0 || point.beneficiaries > 0);
+  const [hoveredIndex, setHoveredIndex] = useState(5);
+  const hasSeriesData = series.some(
+    (point) => point.wallets > 0 || point.beneficiaries > 0,
+  );
+  const activePoint = hasSeriesData ? series[hoveredIndex] ?? series[0] : null;
 
   return (
     <section className="rounded-2xl border border-[#EAECF0] bg-white p-5 sm:p-6">
@@ -68,8 +74,25 @@ export function CashFlowCard({
       </div>
 
       {/* Responsive SVG Grid Chart */}
-      <div className="mt-5 overflow-x-auto">
-        <div className="min-w-[500px]">
+      <div className="relative mt-5 overflow-x-auto">
+        <div className="relative min-w-[500px]">
+          {activePoint && (
+            <div className="pointer-events-none absolute right-4 top-1 z-10 rounded-xl border border-[#EAECF0] bg-white/95 px-3 py-2 text-[11px] shadow-md backdrop-blur-xs">
+              <p className="font-medium text-[#101828]">{activePoint.month}</p>
+              <div className="mt-1 flex items-center gap-2 text-[#33A7F5]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#33A7F5]" />
+                <span>Wallets: {formatNaira(activePoint.wallets, { decimals: 0 })}</span>
+              </div>
+              <div className="mt-0.5 flex items-center gap-2 text-[#101828]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#101828]" />
+                <span>
+                  Beneficiaries:{" "}
+                  {formatNaira(activePoint.beneficiaries, { decimals: 0 })}
+                </span>
+              </div>
+            </div>
+          )}
+
           <svg
             viewBox="0 0 680 230"
             className="h-[220px] w-full"
@@ -119,7 +142,11 @@ export function CashFlowCard({
                     x={x}
                     y="220"
                     textAnchor="middle"
-                    className="fill-[#667085] text-[11px]"
+                    className={`text-[11px] ${
+                      hasSeriesData && hoveredIndex === idx
+                        ? "fill-[#101828] font-semibold"
+                        : "fill-[#667085]"
+                    }`}
                   >
                     {month}
                   </text>
@@ -130,17 +157,53 @@ export function CashFlowCard({
             {hasSeriesData &&
               series.map((point, idx) => {
                 const x = 80 + idx * 70;
-                const walletHeight = Math.min(80, Math.max(4, point.wallets / 1000));
+                const walletHeight = Math.min(
+                  78,
+                  Math.max(12, Math.round((point.wallets / 550000) * 76)),
+                );
+                const beneficiaryHeight = Math.min(
+                  68,
+                  Math.max(10, Math.round((point.beneficiaries / 550000) * 76)),
+                );
+                const isActive = idx === hoveredIndex;
+
                 return (
-                  <rect
+                  <g
                     key={point.month || idx}
-                    x={x - 10}
-                    y={108 - walletHeight}
-                    width="20"
-                    height={walletHeight}
-                    rx="4"
-                    fill="#33A7F5"
-                  />
+                    onMouseEnter={() => setHoveredIndex(idx)}
+                    onClick={() => setHoveredIndex(idx)}
+                    className="cursor-pointer"
+                  >
+                    {isActive && (
+                      <rect
+                        x={x - 16}
+                        y="22"
+                        width="32"
+                        height="172"
+                        rx="8"
+                        fill="#EFF8FF"
+                        opacity="0.7"
+                      />
+                    )}
+                    <rect
+                      x={x - 11}
+                      y={108 - walletHeight}
+                      width="22"
+                      height={walletHeight}
+                      rx="5"
+                      fill={isActive ? "#33A7F5" : "#BAE6FD"}
+                      className="transition-colors duration-200"
+                    />
+                    <rect
+                      x={x - 11}
+                      y={108}
+                      width="22"
+                      height={beneficiaryHeight}
+                      rx="5"
+                      fill={isActive ? "#101828" : "#D0D5DD"}
+                      className="transition-colors duration-200"
+                    />
+                  </g>
                 );
               })}
           </svg>

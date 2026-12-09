@@ -1,22 +1,27 @@
 import { useMemo, useState } from "react";
 import { Link, useOutletContext } from "react-router";
 import Modal from "../../../components/Modal";
+import ConfigurePartitionsModal from "../../../components/dashboard/ConfigurePartitionsModal";
 import CreateWalletModal from "../../../components/dashboard/CreateWalletModal";
 import {
   CashFlowCard,
   SalaryPartitionCard,
 } from "../../../components/dashboard/DashboardCharts";
 import DashboardHero from "../../../components/dashboard/DashboardHero";
+import TransactionDetailsDrawer from "../../../components/dashboard/transactions/TransactionDetailsDrawer";
 import {
   DATE_RANGE_OPTIONS,
+  INITIAL_CASH_FLOW_SERIES,
   INITIAL_NOTIFICATIONS,
+  computeRuleMonthlyAmount,
+  computeSplitSummary,
   formatNaira,
 } from "../dashboardData";
 
 const ACTIVITY_TABS = [
   { id: "all", label: "All Transactions" },
-  { id: "wallets", label: "Wallets" },
-  { id: "beneficiaries", label: "Beneficiaries" },
+  { id: "wallet", label: "Wallets" },
+  { id: "beneficiary", label: "Beneficiaries" },
 ];
 
 export default function DashboardHome() {
@@ -25,36 +30,115 @@ export default function DashboardHome() {
     searchQuery,
     setSearchQuery,
     addWallet,
+    saveBeneficiary,
+    saveSplitRule,
+    completePartitionSetup,
+    toggleDemoPopulatedState,
   } = useOutletContext();
 
   const [hideBalance, setHideBalance] = useState(false);
   const [dateRange, setDateRange] = useState(DATE_RANGE_OPTIONS[0]);
-  const [activityTab, setActivityTab] = useState("beneficiaries");
+  const [activityTab, setActivityTab] = useState("all");
   const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [partitionWizardOpen, setPartitionWizardOpen] = useState(false);
   const [accountDetailsOpen, setAccountDetailsOpen] = useState(false);
+  const [selectedTxn, setSelectedTxn] = useState(null);
   const [exportNotice, setExportNotice] = useState(false);
+
+  const isActive = dashboardState.partitionsConfigured;
+
+  const splitSummary = useMemo(
+    () =>
+      computeSplitSummary(
+        dashboardState.splitRules,
+        dashboardState.salaryIncome.monthlySalary,
+      ),
+    [dashboardState.splitRules, dashboardState.salaryIncome.monthlySalary],
+  );
+
+  const activeWallets = isActive
+    ? dashboardState.destinationWallets
+    : dashboardState.wallets;
 
   const totalInWallets = useMemo(
     () =>
-      dashboardState.wallets.reduce(
+      activeWallets.reduce(
         (sum, wallet) => sum + (Number(wallet.balance) || 0),
         0,
       ),
-    [dashboardState.wallets],
+    [activeWallets],
   );
+
+  const partitionTotals = useMemo(() => {
+    if (!isActive) {
+      return {
+        walletsMonthly: totalInWallets,
+        beneficiariesMonthly: 0,
+        remaining: dashboardState.salaryBalance,
+        remainingPercentLabel: "-% Left",
+      };
+    }
+
+    const walletsMonthly = splitSummary.activeRules
+      .filter((r) => r.destinationType === "wallet")
+      .reduce(
+        (sum, r) =>
+          sum +
+          computeRuleMonthlyAmount(
+            r,
+            dashboardState.salaryIncome.monthlySalary,
+          ),
+        0,
+      );
+    const beneficiariesMonthly = splitSummary.activeRules
+      .filter((r) => r.destinationType === "beneficiary")
+      .reduce(
+        (sum, r) =>
+          sum +
+          computeRuleMonthlyAmount(
+            r,
+            dashboardState.salaryIncome.monthlySalary,
+          ),
+        0,
+      );
+    const leftPct = Math.max(0, 100 - splitSummary.allocationPercent);
+
+    return {
+      walletsMonthly,
+      beneficiariesMonthly,
+      remaining: splitSummary.remainder,
+      remainingPercentLabel: `${leftPct}% Left`,
+    };
+  }, [
+    isActive,
+    totalInWallets,
+    dashboardState.salaryBalance,
+    dashboardState.salaryIncome.monthlySalary,
+    splitSummary,
+  ]);
+
+  const rawActivities = isActive
+    ? dashboardState.transactions.slice(0, 5)
+    : dashboardState.activities;
 
   const filteredActivities = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return dashboardState.activities.filter((item) => {
+    return rawActivities.filter((item) => {
+      const normalizedType =
+        item.type === "wallets"
+          ? "wallet"
+          : item.type === "beneficiaries"
+            ? "beneficiary"
+            : item.type;
       const matchesTab =
-        activityTab === "all" ? true : item.type === activityTab;
+        activityTab === "all" ? true : normalizedType === activityTab;
       const matchesQuery =
         !query ||
         item.destination.toLowerCase().includes(query) ||
         item.category.toLowerCase().includes(query);
       return matchesTab && matchesQuery;
     });
-  }, [dashboardState.activities, activityTab, searchQuery]);
+  }, [rawActivities, activityTab, searchQuery]);
 
   const handleExport = () => {
     setExportNotice(true);
@@ -80,8 +164,8 @@ export default function DashboardHome() {
           </div>
         )}
 
-        {/* Complete Onboarding Banner */}
-        {!dashboardState.onboardingCompleted && (
+        {/* Setup / Onboarding Banner */}
+        {(!dashboardState.onboardingCompleted || !isActive) && (
           <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[#EAECF0] bg-white px-5 py-4 sm:flex-row sm:items-center">
             <div className="flex items-start sm:items-center gap-3.5">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D1E9FF] bg-[#EFF8FF] text-[#33A7F5]">
@@ -100,22 +184,38 @@ export default function DashboardHome() {
               </div>
               <div>
                 <h2 className="text-sm sm:text-base font-semibold text-[#101828]">
-                  <span className="text-[#33A7F5]">Complete</span> Onboarding
+                  <span className="text-[#33A7F5]">Complete</span>{" "}
+                  {dashboardState.onboardingCompleted
+                    ? "Salary Partition Setup"
+                    : "Onboarding"}
                 </h2>
                 <p className="mt-0.5 text-xs sm:text-sm text-[#667085]">
-                  Verify your account to unlock splitting and get a dedicated
-                  account number
+                  {dashboardState.onboardingCompleted
+                    ? "Configure your income source, payment method, wallets, and split rules in 5 quick steps."
+                    : "Verify your account to unlock splitting and get a dedicated account number"}
                 </p>
               </div>
             </div>
 
-            <Link
-              to="/dashboard/onboarding"
-              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#33A7F5] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5]"
-            >
-              <span>Complete Onboarding</span>
-              <span aria-hidden="true">&rarr;</span>
-            </Link>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPartitionWizardOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#33A7F5]/50 bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-[#33A7F5] transition hover:bg-[#EFF8FF] cursor-pointer"
+              >
+                Configure Partitions
+              </button>
+
+              {!dashboardState.onboardingCompleted && (
+                <Link
+                  to="/dashboard/onboarding"
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#33A7F5] px-5 py-2.5 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5]"
+                >
+                  <span>Complete Onboarding</span>
+                  <span aria-hidden="true">&rarr;</span>
+                </Link>
+              )}
+            </div>
           </section>
         )}
 
@@ -123,14 +223,28 @@ export default function DashboardHome() {
         <section className="grid grid-cols-1 items-center gap-5 lg:grid-cols-12">
           {/* Salary Account Balance */}
           <div className="lg:col-span-3 space-y-2 px-1">
-            <p className="text-xs sm:text-sm text-[#475467]">
-              Salary Account Balance
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs sm:text-sm text-[#475467]">
+                {isActive ? "Total Revenue" : "Salary Account Balance"}
+              </p>
+              <button
+                type="button"
+                onClick={toggleDemoPopulatedState}
+                className="text-[11px] font-medium text-[#667085] hover:text-[#33A7F5] underline underline-offset-2 cursor-pointer"
+              >
+                {isActive ? "View empty state" : "Preview active state"}
+              </button>
+            </div>
             <div className="flex items-center gap-2.5">
               <p className="text-3xl sm:text-[34px] font-semibold tracking-tight text-[#101828]">
                 {hideBalance
                   ? "₦••••••"
-                  : formatNaira(dashboardState.salaryBalance, { decimals: 2 })}
+                  : formatNaira(
+                      isActive
+                        ? dashboardState.salaryIncome.monthlySalary
+                        : dashboardState.salaryBalance,
+                      { decimals: isActive ? 0 : 2 },
+                    )}
               </p>
               <button
                 type="button"
@@ -157,17 +271,36 @@ export default function DashboardHome() {
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-[#667085]">
-                {dashboardState.user.maskedAccountNumber}{" "}
-                {dashboardState.user.firstName} {dashboardState.user.lastName}
-              </span>
-              <button
-                type="button"
-                onClick={() => setAccountDetailsOpen(true)}
-                className="font-medium text-[#33A7F5] hover:underline cursor-pointer"
-              >
-                View Account Details
-              </button>
+              {isActive ? (
+                <>
+                  <span className="text-[#667085]">
+                    {dashboardState.linkedPaymentMethod?.label ||
+                      "Direct deposit via Access Bank PLC"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPartitionWizardOpen(true)}
+                    className="font-medium text-[#33A7F5] hover:underline cursor-pointer"
+                  >
+                    Configure
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="text-[#667085]">
+                    {dashboardState.user.maskedAccountNumber}{" "}
+                    {dashboardState.user.firstName}{" "}
+                    {dashboardState.user.lastName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAccountDetailsOpen(true)}
+                    className="font-medium text-[#33A7F5] hover:underline cursor-pointer"
+                  >
+                    View Account Details
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -185,11 +318,19 @@ export default function DashboardHome() {
                 </span>
               </div>
               <p className="mt-3 text-xl sm:text-2xl font-semibold text-[#101828]">
-                {formatNaira(dashboardState.splitAllocation)}
+                {formatNaira(isActive ? splitSummary.allocated : dashboardState.splitAllocation, {
+                  decimals: isActive ? 0 : 1,
+                })}
               </p>
               <div className="mt-2.5 flex items-center justify-between text-xs text-[#667085]">
-                <span>No set rule</span>
-                <span className="font-medium text-[#12B76A]">&uarr; -</span>
+                <span>
+                  {isActive
+                    ? `${splitSummary.activeRules.length} active rules`
+                    : "No set rule"}
+                </span>
+                <span className="font-medium text-[#12B76A]">
+                  {isActive ? `↑ ${splitSummary.allocationPercent}%` : "↑ -"}
+                </span>
               </div>
             </Link>
 
@@ -205,13 +346,13 @@ export default function DashboardHome() {
                 </span>
               </div>
               <p className="mt-3 text-xl sm:text-2xl font-semibold text-[#101828]">
-                {formatNaira(totalInWallets)}
+                {formatNaira(totalInWallets, { decimals: isActive ? 0 : 1 })}
               </p>
               <div className="mt-2.5 flex items-center justify-between text-xs">
                 <span className="text-[#667085]">Active wallets</span>
                 <span className="font-medium text-[#101828]">
-                  {dashboardState.wallets.length > 0
-                    ? `${dashboardState.wallets.length} active`
+                  {activeWallets.length > 0
+                    ? `${activeWallets.length} active`
                     : "No wallet created"}
                 </span>
               </div>
@@ -229,18 +370,20 @@ export default function DashboardHome() {
                 </span>
               </div>
               <p className="mt-3 text-xl sm:text-2xl font-semibold text-[#101828]">
-                {dashboardState.nextSplitRun || "-"}
+                {isActive
+                  ? dashboardState.nextSplitRun || "Nov 25, 2026"
+                  : dashboardState.nextSplitRun || "-"}
               </p>
               <div className="mt-2.5 flex items-center justify-between text-xs">
                 <span className="text-[#667085]">Fund Status:</span>
                 <span
                   className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                    dashboardState.onboardingCompleted
+                    isActive || dashboardState.onboardingCompleted
                       ? "bg-[#ECFDF3] text-[#027A48]"
                       : "bg-[#FEF3F2] text-[#B42318]"
                   }`}
                 >
-                  {dashboardState.fundStatus}
+                  {isActive ? "Ready" : dashboardState.fundStatus}
                 </span>
               </div>
             </Link>
@@ -251,16 +394,22 @@ export default function DashboardHome() {
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <div className="lg:col-span-8">
             <CashFlowCard
-              totalAmount={totalInWallets}
+              totalAmount={
+                isActive
+                  ? dashboardState.salaryIncome.monthlySalary
+                  : totalInWallets
+              }
               dateRange={dateRange}
               onDateRangeChange={setDateRange}
+              series={isActive ? INITIAL_CASH_FLOW_SERIES : []}
             />
           </div>
           <div className="lg:col-span-4">
             <SalaryPartitionCard
-              remaining={dashboardState.salaryBalance}
-              walletsTotal={totalInWallets}
-              beneficiariesTotal={dashboardState.beneficiariesTotal}
+              remaining={partitionTotals.remaining}
+              walletsTotal={partitionTotals.walletsMonthly}
+              beneficiariesTotal={partitionTotals.beneficiariesMonthly}
+              remainingPercentLabel={partitionTotals.remainingPercentLabel}
             />
           </div>
         </div>
@@ -356,9 +505,15 @@ export default function DashboardHome() {
                     filteredActivities.map((item) => (
                       <tr
                         key={item.id}
-                        className="border-b border-[#F2F4F7] text-xs sm:text-sm text-[#344054] last:border-b-0"
+                        onClick={() => item.reference && setSelectedTxn(item)}
+                        className={`border-b border-[#F2F4F7] text-xs sm:text-sm text-[#344054] last:border-b-0 ${
+                          item.reference ? "hover:bg-[#F9FAFB] cursor-pointer" : ""
+                        }`}
                       >
-                        <td className="py-3 pl-3">
+                        <td
+                          className="py-3 pl-3"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <input
                             type="checkbox"
                             aria-label={`Select ${item.destination}`}
@@ -376,7 +531,7 @@ export default function DashboardHome() {
                           </span>
                         </td>
                         <td className="py-3 pr-3 text-right font-medium text-[#101828]">
-                          {formatNaira(item.amount)}
+                          {formatNaira(item.amount, { decimals: 0 })}
                         </td>
                       </tr>
                     ))
@@ -401,7 +556,7 @@ export default function DashboardHome() {
               </Link>
             </div>
 
-            {dashboardState.wallets.length === 0 ? (
+            {activeWallets.length === 0 ? (
               <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
                 <p className="text-sm font-semibold text-[#101828]">
                   No wallet yet
@@ -420,22 +575,24 @@ export default function DashboardHome() {
             ) : (
               <div className="mt-4 flex flex-1 flex-col justify-between gap-4">
                 <ul className="space-y-2.5">
-                  {dashboardState.wallets.map((wallet) => (
-                    <li
-                      key={wallet.id}
-                      className="flex items-center justify-between rounded-xl border border-[#EAECF0] px-3.5 py-2.5"
-                    >
-                      <div>
-                        <p className="text-sm font-medium text-[#101828]">
-                          {wallet.name}
-                        </p>
-                        <p className="text-xs text-[#667085]">
-                          {wallet.category}
-                        </p>
-                      </div>
-                      <span className="text-sm font-semibold text-[#101828]">
-                        {formatNaira(wallet.balance)}
-                      </span>
+                  {activeWallets.slice(0, 4).map((wallet) => (
+                    <li key={wallet.id}>
+                      <Link
+                        to="/dashboard/destinations"
+                        className="flex items-center justify-between rounded-xl border border-[#EAECF0] px-3.5 py-2.5 transition hover:border-[#33A7F5]/40"
+                      >
+                        <div>
+                          <p className="text-sm font-medium text-[#101828]">
+                            {wallet.name}
+                          </p>
+                          <p className="text-xs text-[#667085]">
+                            {wallet.category}
+                          </p>
+                        </div>
+                        <span className="text-sm font-semibold text-[#101828]">
+                          {formatNaira(wallet.balance, { decimals: 0 })}
+                        </span>
+                      </Link>
                     </li>
                   ))}
                 </ul>
@@ -459,6 +616,22 @@ export default function DashboardHome() {
         onClose={() => setWalletModalOpen(false)}
         onCreate={addWallet}
       />
+
+      {/* 5-Step Configure Salary Partitions Wizard */}
+      {partitionWizardOpen && (
+        <ConfigurePartitionsModal
+          isOpen={partitionWizardOpen}
+          initialSalaryIncome={dashboardState.salaryIncome}
+          existingWallets={dashboardState.destinationWallets}
+          existingBeneficiaries={dashboardState.beneficiaries}
+          existingRules={dashboardState.splitRules}
+          onClose={() => setPartitionWizardOpen(false)}
+          onCreateWallet={addWallet}
+          onSaveBeneficiary={saveBeneficiary}
+          onSaveRule={saveSplitRule}
+          onComplete={completePartitionSetup}
+        />
+      )}
 
       {/* Account Details Modal */}
       <Modal
@@ -518,6 +691,12 @@ export default function DashboardHome() {
           </button>
         </div>
       </Modal>
+
+      {/* Transaction Details Drawer */}
+      <TransactionDetailsDrawer
+        transaction={selectedTxn}
+        onClose={() => setSelectedTxn(null)}
+      />
     </div>
   );
 }

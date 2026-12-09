@@ -357,6 +357,8 @@ export default function SplitRules() {
           isOpen={modalOpen}
           initialRule={editingRule}
           existingRules={splitRules}
+          walletOptions={dashboardState.destinationWallets}
+          beneficiaryOptions={dashboardState.beneficiaries}
           monthlySalary={salaryIncome.monthlySalary}
           onClose={() => setModalOpen(false)}
           onSave={saveSplitRule}

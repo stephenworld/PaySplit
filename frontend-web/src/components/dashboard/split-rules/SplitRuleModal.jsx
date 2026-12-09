@@ -17,11 +17,28 @@ export default function SplitRuleModal({
   isOpen,
   initialRule,
   existingRules = [],
+  walletOptions,
+  beneficiaryOptions,
   monthlySalary = 0,
   onClose,
   onSave,
 }) {
-  const isEditing = Boolean(initialRule);
+  const isEditing = Boolean(initialRule?.id);
+  const resolvedWallets =
+    walletOptions?.length > 0
+      ? walletOptions.map((w) => ({
+          id: w.id,
+          label: w.name ?? w.label,
+          balance: w.balance ?? 0,
+        }))
+      : AVAILABLE_WALLETS;
+  const resolvedBeneficiaries =
+    beneficiaryOptions?.length > 0
+      ? beneficiaryOptions.map((b) => ({
+          id: b.id,
+          label: b.bankName ? `${b.name} (${b.bankName})` : b.label,
+        }))
+      : AVAILABLE_BENEFICIARIES;
 
   const [name, setName] = useState(initialRule?.name ?? "");
   const [priority, setPriority] = useState(initialRule?.priority ?? 10);
@@ -30,7 +47,7 @@ export default function SplitRuleModal({
   );
   const [destination, setDestination] = useState(
     initialRule?.destination ??
-      `${AVAILABLE_WALLETS[0].label} (wallet)`,
+      `${resolvedWallets[0].label} (wallet)`,
   );
   const [method, setMethod] = useState(initialRule?.method ?? "fixed");
   const [value, setValue] = useState(
@@ -51,9 +68,9 @@ export default function SplitRuleModal({
   const handleDestinationTypeChange = (nextType) => {
     setDestinationType(nextType);
     if (nextType === "wallet") {
-      setDestination(`${AVAILABLE_WALLETS[0].label} (wallet)`);
+      setDestination(`${resolvedWallets[0].label} (wallet)`);
     } else {
-      setDestination(AVAILABLE_BENEFICIARIES[0].label);
+      setDestination(resolvedBeneficiaries[0].label);
     }
     if (error) setError("");
   };
@@ -275,7 +292,7 @@ export default function SplitRuleModal({
             className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
           >
             {destinationType === "wallet"
-              ? AVAILABLE_WALLETS.map((wallet) => {
+              ? resolvedWallets.map((wallet) => {
                   const optionValue = `${wallet.label} (wallet)`;
                   return (
                     <option key={wallet.id} value={optionValue}>
@@ -284,7 +301,7 @@ export default function SplitRuleModal({
                     </option>
                   );
                 })
-              : AVAILABLE_BENEFICIARIES.map((ben) => (
+              : resolvedBeneficiaries.map((ben) => (
                   <option key={ben.id} value={ben.label}>
                     {ben.label}
                   </option>
