@@ -1,9 +1,9 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import CORS_ORIGINS
-from .database import init_db
+from . import database
 from .routers import (
     auth,
     dashboard,
@@ -14,10 +14,20 @@ from .routers import (
     transactions,
 )
 
+_initialized_db_path = None
+
+
+def ensure_db_ready() -> None:
+    global _initialized_db_path
+    current_path = str(database.DATABASE_PATH)
+    if _initialized_db_path != current_path or not database.DATABASE_PATH.exists():
+        database.init_db()
+        _initialized_db_path = current_path
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    init_db()
+    ensure_db_ready()
     yield
 
 
@@ -34,6 +44,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def init_db_middleware(request: Request, call_next):
+    ensure_db_ready()
+    return await call_next(request)
 
 
 @app.get("/api/health")

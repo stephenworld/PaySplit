@@ -1,6 +1,7 @@
 const TOKEN_STORAGE_KEY = "paysplit_auth_token";
 const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
+  import.meta.env.VITE_API_BASE_URL ??
+  (import.meta.env.DEV ? "http://localhost:8000" : "")
 ).replace(/\/$/, "");
 
 let unauthorizedHandler = null;
@@ -45,15 +46,17 @@ export function registerUnauthorizedHandler(handler) {
 
 function buildUrl(path, query) {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  const url = new URL(`${API_BASE_URL}${normalizedPath}`);
-  if (query) {
-    Object.entries(query).forEach(([key, value]) => {
-      if (value !== undefined && value !== null && value !== "") {
-        url.searchParams.set(key, String(value));
-      }
-    });
-  }
-  return url.toString();
+  const basePath = `${API_BASE_URL}${normalizedPath}`;
+  if (!query) return basePath;
+
+  const params = new URLSearchParams();
+  Object.entries(query).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") {
+      params.set(key, String(value));
+    }
+  });
+  const qs = params.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
 }
 
 export async function apiRequest(
