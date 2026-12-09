@@ -1,10 +1,13 @@
 import Navigation from "../../components/Navigation";
 import heroLaptop from "../../assets/hero-laptop.png";
+import AuthModal from "./auth/AuthModal";
+import { useState } from "react";
 
 export default function LandingPage() {
+  const [authStep, setAuthStep] = useState(null);
   return (
-    <section className="font-[Arimo] px-5 sm:px-[5%] min-h-60 md:min-h-200 flex flex-col justify-between overflow-x-hidden bg-[radial-gradient(31%_106%_at_67%_112%,rgba(51,167,245,0.23)_0%,rgba(51,167,245,0.172275)_45%,rgba(51,167,245,0)_100%),radial-gradient(37%_110%_at_13%_115%,rgba(51,167,245,0.31)_0%,rgba(51,167,245,0)_100%),linear-gradient(90deg,#000000_0%,#121212_100%)]">
-      <Navigation />
+    <section className="font-[Arimo] px-5 sm:px-[5%] min-h-screen flex flex-col justify-between overflow-x-hidden bg-[radial-gradient(31%_106%_at_67%_112%,rgba(51,167,245,0.23)_0%,rgba(51,167,245,0.172275)_45%,rgba(51,167,245,0)_100%),radial-gradient(37%_110%_at_13%_115%,rgba(51,167,245,0.31)_0%,rgba(51,167,245,0)_100%),linear-gradient(90deg,#000000_0%,#121212_100%)]">
+      <Navigation onOpenAuth={(step) => setAuthStep(step)} />
 
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 items-center gap-10 sm:gap-12 lg:gap-6 pt-10 sm:pt-14 lg:pt-0">
         {/* Left Column: Headline & Store Badges */}
@@ -69,6 +72,14 @@ export default function LandingPage() {
           />
         </div>
       </div>
+
+      {authStep && (
+        <AuthModal
+          key={authStep}
+          initialMode={authStep}
+          onClose={() => setAuthStep(null)}
+        />
+      )}
     </section>
   );
 }
