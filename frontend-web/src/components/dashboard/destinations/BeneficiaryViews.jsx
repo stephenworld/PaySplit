@@ -77,8 +77,8 @@ export function BeneficiaryTableSection({
           All Beneficiary
         </h2>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative">
+        <div className="flex w-full sm:w-auto flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
+          <div className="relative w-full sm:w-auto">
             <svg
               className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#98A2B3]"
               viewBox="0 0 24 24"
@@ -95,17 +95,17 @@ export function BeneficiaryTableSection({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search"
-              className="w-36 sm:w-44 rounded-xl border border-[#EAECF0] bg-white py-1.5 pl-8 pr-3 text-xs text-[#101828] placeholder:text-[#98A2B3] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              className="min-h-11 md:min-h-0 w-full sm:w-44 rounded-xl border border-[#EAECF0] bg-white py-2 md:py-1.5 pl-8 pr-3 text-base md:text-xs text-[#101828] placeholder:text-[#98A2B3] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
             />
           </div>
 
-          <div className="inline-flex rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs">
+          <div className="inline-flex max-w-full overflow-x-auto rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs no-scrollbar">
             {BENEFICIARY_TABS.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setStatusFilter(tab.id)}
-                className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
+                className={`min-h-10 md:min-h-0 flex-1 sm:flex-initial whitespace-nowrap rounded-lg px-3 md:px-2.5 py-1.5 md:py-1 transition cursor-pointer ${
                   statusFilter === tab.id
                     ? "bg-white font-medium text-[#101828] shadow-xs"
                     : "text-[#667085] hover:text-[#101828]"
@@ -247,52 +247,95 @@ export function BeneficiaryTableSection({
 
       {/* Mobile Cards */}
       <div className="mt-4 space-y-3 md:hidden">
-        {filtered.map((item) => (
-          <div
-            key={item.id}
-            className="rounded-xl border border-[#EAECF0] p-3.5"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-sm font-medium text-[#101828]">{item.name}</p>
-                <p className="text-xs text-[#667085]">
-                  {item.bankName} &bull; {maskAccountNumber(item.accountNumber)}
-                </p>
-              </div>
-              <span className="rounded-md bg-[#F2F4F7] px-2 py-0.5 text-[11px] font-medium text-[#344054]">
-                {item.category}
-              </span>
-            </div>
-            <div className="mt-3 flex items-center justify-between border-t border-[#F2F4F7] pt-2.5 text-xs">
-              <span className="text-[#667085]">
-                Next split: <strong className="text-[#101828]">{item.nextSplit}</strong>
-              </span>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => onViewBeneficiary(item)}
-                  className="font-medium text-[#33A7F5]"
-                >
-                  View
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleStatus(item.id)}
-                  className="font-medium text-[#344054]"
-                >
-                  {item.status === "paused" ? "Resume" : "Pause"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDeleteBeneficiary(item.id)}
-                  className="font-medium text-[#F04438]"
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
+        {filtered.length === 0 ? (
+          <div className="py-8 text-center">
+            <p className="text-sm font-semibold text-[#101828]">
+              No beneficiaries configured yet
+            </p>
+            <p className="mt-1 text-xs text-[#667085]">
+              Add an external bank recipient to automate salary payouts.
+            </p>
+            <button
+              type="button"
+              onClick={onAddBeneficiary}
+              className="mt-4 min-h-11 rounded-xl bg-[#33A7F5] px-5 py-2.5 text-xs font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+            >
+              + Add beneficiary
+            </button>
           </div>
-        ))}
+        ) : (
+          filtered.map((item) => {
+            const isPaused = item.status === "paused";
+            return (
+              <div
+                key={item.id}
+                className={`rounded-xl border border-[#EAECF0] p-4 ${
+                  isPaused ? "opacity-70" : ""
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate text-sm font-medium text-[#101828]">
+                        {item.name}
+                      </p>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                          isPaused
+                            ? "bg-gray-100 text-[#667085]"
+                            : "bg-[#ECFDF3] text-[#027A48]"
+                        }`}
+                      >
+                        {isPaused ? "Paused" : "Active"}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[#667085]">
+                      {item.bankName} &bull; {maskAccountNumber(item.accountNumber)}
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-md bg-[#F2F4F7] px-2 py-0.5 text-[11px] font-medium text-[#344054]">
+                    {item.category}
+                  </span>
+                </div>
+                <div className="mt-3 border-t border-[#F2F4F7] pt-3 text-xs">
+                  <p className="text-[#667085]">
+                    Next split: <strong className="text-[#101828]">{item.nextSplit}</strong>
+                  </p>
+                  <div className="mt-2.5 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onViewBeneficiary(item)}
+                      className="min-h-11 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3 font-medium text-[#33A7F5] cursor-pointer"
+                    >
+                      View
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onEditBeneficiary(item)}
+                      className="min-h-11 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3 font-medium text-[#344054] cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleStatus(item.id)}
+                      className="min-h-11 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3 font-medium text-[#344054] cursor-pointer"
+                    >
+                      {isPaused ? "Resume" : "Pause"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteBeneficiary(item.id)}
+                      className="min-h-11 rounded-xl border border-red-200 bg-red-50 px-3 font-medium text-[#F04438] cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
       </div>
 
       <p className="mt-4 text-xs text-[#667085]">

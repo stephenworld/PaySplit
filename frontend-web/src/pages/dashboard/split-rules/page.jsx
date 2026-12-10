@@ -109,14 +109,14 @@ export default function SplitRules() {
         monthlySalary={salaryIncome.monthlySalary}
       />
 
-      <section className="rounded-2xl border border-[#EAECF0] bg-white p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <section className="rounded-2xl border border-[#EAECF0] bg-white p-4 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <h2 className="text-sm sm:text-base font-medium text-[#101828]">
             All Salary Rules
           </h2>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
+            <div className="relative w-full sm:w-auto">
               <svg
                 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#98A2B3]"
                 viewBox="0 0 24 24"
@@ -133,14 +133,14 @@ export default function SplitRules() {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search"
-                className="w-40 sm:w-48 rounded-xl border border-[#EAECF0] bg-white py-1.5 pl-8 pr-3 text-xs text-[#101828] placeholder:text-[#98A2B3] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+                className="min-h-11 md:min-h-0 w-full sm:w-48 rounded-xl border border-[#EAECF0] bg-white py-2 md:py-1.5 pl-8 pr-3 text-base md:text-xs text-[#101828] placeholder:text-[#98A2B3] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
               />
             </div>
 
             <div
               role="tablist"
               aria-label="Filter split rules by status"
-              className="inline-flex rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs"
+              className="inline-flex max-w-full overflow-x-auto rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs no-scrollbar"
             >
               {RULE_STATUS_FILTERS.map((tab) => (
                 <button
@@ -149,7 +149,7 @@ export default function SplitRules() {
                   role="tab"
                   aria-selected={statusFilter === tab.id}
                   onClick={() => setStatusFilter(tab.id)}
-                  className={`rounded-lg px-3 py-1 transition cursor-pointer ${
+                  className={`min-h-10 md:min-h-0 flex-1 sm:flex-initial whitespace-nowrap rounded-lg px-3 py-1.5 md:py-1 transition cursor-pointer ${
                     statusFilter === tab.id
                       ? "bg-white font-medium text-[#101828] shadow-xs"
                       : "text-[#667085] hover:text-[#101828]"
@@ -330,34 +330,45 @@ export default function SplitRules() {
                       {formatNaira(monthlyAmount, { decimals: 0 })}
                     </span>
                   </div>
-                  <div className="mt-3 flex items-center justify-between border-t border-[#F2F4F7] pt-2.5 text-xs text-[#667085]">
-                    <span>
-                      Method:{" "}
-                      <strong className="text-[#101828]">
-                        {rule.method === "percentage"
-                          ? `${rule.value}%`
-                          : formatNaira(rule.value, { decimals: 0 })}
-                      </strong>
-                    </span>
-                    <div className="flex items-center gap-2">
+                  <div className="mt-3 flex flex-col gap-2.5 border-t border-[#F2F4F7] pt-3 text-xs text-[#667085]">
+                    <div className="flex items-center justify-between">
+                      <span>
+                        Method:{" "}
+                        <strong className="text-[#101828]">
+                          {rule.method === "percentage"
+                            ? `${rule.value}%`
+                            : formatNaira(rule.value, { decimals: 0 })}
+                        </strong>
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          isPaused
+                            ? "bg-gray-100 text-[#667085]"
+                            : "bg-[#ECFDF3] text-[#027A48]"
+                        }`}
+                      >
+                        {isPaused ? "Paused" : "Active"}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
                       <button
                         type="button"
                         onClick={() => handleToggleRule(rule.id)}
-                        className="font-medium text-[#33A7F5]"
+                        className="min-h-11 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3 font-medium text-[#33A7F5] cursor-pointer"
                       >
                         {isPaused ? "Resume" : "Pause"}
                       </button>
                       <button
                         type="button"
                         onClick={() => openEditModal(rule)}
-                        className="font-medium text-[#344054]"
+                        className="min-h-11 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3 font-medium text-[#344054] cursor-pointer"
                       >
                         Edit
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteRule(rule.id)}
-                        className="font-medium text-[#F04438]"
+                        className="min-h-11 rounded-xl border border-red-200 bg-red-50 px-3 font-medium text-[#F04438] cursor-pointer"
                       >
                         Delete
                       </button>

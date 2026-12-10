@@ -61,6 +61,7 @@ export default function Transactions() {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
 
   const [items, setItems] = useState([]);
@@ -179,14 +180,32 @@ export default function Transactions() {
         </div>
       )}
 
-      <section className="rounded-2xl border border-[#EAECF0] bg-white p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm sm:text-base font-medium text-[#101828]">
-            Transaction &amp; Splits History
-          </h2>
+      <section className="rounded-2xl border border-[#EAECF0] bg-white p-4 sm:p-6">
+        <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:justify-between">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm sm:text-base font-medium text-[#101828]">
+              Transaction &amp; Splits History
+            </h2>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen((prev) => !prev)}
+              aria-expanded={mobileFiltersOpen}
+              className="md:hidden inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3.5 text-xs font-medium text-[#344054] cursor-pointer"
+            >
+              <span>Filters</span>
+              {(statusFilter !== "all" || typeFilter !== "all" || search.trim()) && (
+                <span className="h-2 w-2 rounded-full bg-[#33A7F5]" />
+              )}
+            </button>
+          </div>
+
+          <div
+            className={`${
+              mobileFiltersOpen ? "flex" : "hidden"
+            } md:flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5`}
+          >
+            <div className="relative w-full sm:w-auto">
               <svg
                 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#98A2B3]"
                 viewBox="0 0 24 24"
@@ -206,7 +225,7 @@ export default function Transactions() {
                   setCurrentPage(1);
                 }}
                 placeholder="Search"
-                className="w-40 sm:w-48 rounded-xl border border-[#EAECF0] bg-white py-1.5 pl-8 pr-3 text-xs text-[#101828] placeholder:text-[#98A2B3] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+                className="min-h-11 md:min-h-0 w-full sm:w-48 rounded-xl border border-[#EAECF0] bg-white py-2 md:py-1.5 pl-8 pr-3 text-base md:text-xs text-[#101828] placeholder:text-[#98A2B3] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
               />
             </div>
 
@@ -220,7 +239,7 @@ export default function Transactions() {
                 setStatusFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className="rounded-xl border border-[#EAECF0] bg-white px-2.5 py-1.5 text-xs text-[#344054] outline-none transition focus:border-[#33A7F5] cursor-pointer"
+              className="min-h-11 md:min-h-0 w-full sm:w-auto rounded-xl border border-[#EAECF0] bg-white px-3 md:px-2.5 py-2 md:py-1.5 text-base md:text-xs text-[#344054] outline-none transition focus:border-[#33A7F5] cursor-pointer"
             >
               <option value="all">All Statuses</option>
               <option value="Success">Success</option>
@@ -231,7 +250,7 @@ export default function Transactions() {
             <div
               role="tablist"
               aria-label="Filter transactions by destination type"
-              className="inline-flex rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs"
+              className="inline-flex max-w-full overflow-x-auto rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs no-scrollbar"
             >
               {TYPE_FILTERS.map((tab) => (
                 <button
@@ -243,7 +262,7 @@ export default function Transactions() {
                     setTypeFilter(tab.id);
                     setCurrentPage(1);
                   }}
-                  className={`rounded-lg px-3 py-1 transition cursor-pointer ${
+                  className={`min-h-10 md:min-h-0 flex-1 sm:flex-initial whitespace-nowrap rounded-lg px-3 py-1.5 md:py-1 transition cursor-pointer ${
                     typeFilter === tab.id
                       ? "bg-white font-medium text-[#101828] shadow-xs"
                       : "text-[#667085] hover:text-[#101828]"
@@ -423,7 +442,7 @@ export default function Transactions() {
               disabled={currentPage <= 1}
               onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
               aria-label="Previous page"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#475467] transition hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-full text-[#475467] transition hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed cursor-pointer"
             >
               &lsaquo;
             </button>
@@ -435,7 +454,7 @@ export default function Transactions() {
                   type="button"
                   onClick={() => setCurrentPage(pageNum)}
                   aria-current={pageNum === currentPage ? "page" : undefined}
-                  className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium transition cursor-pointer ${
+                  className={`inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-full text-xs font-medium transition cursor-pointer ${
                     pageNum === currentPage
                       ? "bg-[#101828] text-white"
                       : "text-[#667085] hover:bg-gray-100"
@@ -453,7 +472,7 @@ export default function Transactions() {
                 setCurrentPage((prev) => Math.min(totalPages, prev + 1))
               }
               aria-label="Next page"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#475467] transition hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-full text-[#475467] transition hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed cursor-pointer"
             >
               &rsaquo;
             </button>

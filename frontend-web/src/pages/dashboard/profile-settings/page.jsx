@@ -469,19 +469,19 @@ export default function Profile() {
               </div>
 
               {isDirty && (
-                <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5 border-t border-[#F2F4F7] pt-4">
+                <div className="mt-4 grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-end gap-2.5 border-t border-[#F2F4F7] pt-4">
                   <button
                     type="button"
                     disabled={savingForm}
                     onClick={handleReset}
-                    className="rounded-xl border border-[#D0D5DD] bg-white px-4 py-2 text-xs sm:text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
+                    className="min-h-11 sm:min-h-0 rounded-xl border border-[#D0D5DD] bg-white px-4 py-2.5 sm:py-2 text-xs sm:text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={savingForm}
-                    className="rounded-xl bg-[#33A7F5] px-4 py-2 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
+                    className="min-h-11 sm:min-h-0 rounded-xl bg-[#33A7F5] px-4 py-2.5 sm:py-2 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
                   >
                     {savingForm ? "Saving..." : "Save changes"}
                   </button>
@@ -497,7 +497,7 @@ export default function Profile() {
               <div
                 role="tablist"
                 aria-label="Notification channels"
-                className="mt-3.5 inline-flex flex-wrap rounded-xl bg-[#F2F4F7] p-1"
+                className="mt-3.5 inline-flex max-w-full overflow-x-auto rounded-xl bg-[#F2F4F7] p-1 no-scrollbar"
               >
                 {NOTIFICATION_CHANNELS.map((channel) => {
                   const isActive = activeChannel === channel.id;
@@ -508,7 +508,7 @@ export default function Profile() {
                       role="tab"
                       aria-selected={isActive}
                       onClick={() => setActiveChannel(channel.id)}
-                      className={`rounded-lg px-3 py-1.5 text-xs transition cursor-pointer ${
+                      className={`min-h-10 sm:min-h-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs transition cursor-pointer ${
                         isActive
                           ? "bg-[#E0EFFC] font-medium text-[#0B5A91]"
                           : "text-[#667085] hover:text-[#101828]"

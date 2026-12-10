@@ -124,8 +124,8 @@ function WalletActivityTable({
           {title}
         </h2>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative">
+        <div className="flex w-full sm:w-auto flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
+          <div className="relative w-full sm:w-auto">
             <svg
               className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#98A2B3]"
               viewBox="0 0 24 24"
@@ -145,11 +145,11 @@ function WalletActivityTable({
                 setPage(1);
               }}
               placeholder="Search"
-              className="w-36 sm:w-44 rounded-xl border border-[#EAECF0] bg-white py-1.5 pl-8 pr-3 text-xs text-[#101828] placeholder:text-[#98A2B3] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              className="min-h-11 md:min-h-0 w-full sm:w-44 rounded-xl border border-[#EAECF0] bg-white py-2 md:py-1.5 pl-8 pr-3 text-base md:text-xs text-[#101828] placeholder:text-[#98A2B3] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
             />
           </div>
 
-          <div className="inline-flex rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs">
+          <div className="inline-flex max-w-full overflow-x-auto rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs no-scrollbar">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
@@ -278,35 +278,46 @@ function WalletActivityTable({
 
       {/* Mobile Cards */}
       <div className="mt-4 space-y-2.5 md:hidden">
-        {rows.map((txn) => {
-          const isInflow = txn.direction === "inflow";
-          return (
-            <button
-              key={txn.id}
-              type="button"
-              onClick={() => onSelectTransaction?.(txn)}
-              className="w-full rounded-xl border border-[#EAECF0] p-3 text-left transition hover:bg-[#F9FAFB]"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[#101828]">
-                  {txn.destination}
-                </span>
-                <span
-                  className={`text-xs font-semibold ${
-                    isInflow ? "text-[#12B76A]" : "text-[#33A7F5]"
-                  }`}
-                >
-                  {isInflow
-                    ? formatNaira(txn.amount, { decimals: 0 })
-                    : `-${formatNaira(txn.amount, { decimals: 0 })}`}
-                </span>
-              </div>
-              <p className="mt-1 text-[11px] text-[#667085]">
-                {txn.reference} &bull; {txn.date}
-              </p>
-            </button>
-          );
-        })}
+        {rows.length === 0 ? (
+          <p className="py-8 text-center text-xs text-[#667085]">
+            No wallet activity entries match your filter.
+          </p>
+        ) : (
+          rows.map((txn) => {
+            const isInflow = txn.direction === "inflow";
+            return (
+              <button
+                key={txn.id}
+                type="button"
+                onClick={() => onSelectTransaction?.(txn)}
+                className="min-h-[56px] w-full rounded-xl border border-[#EAECF0] p-3.5 text-left transition hover:bg-[#F9FAFB]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-sm font-medium text-[#101828]">
+                    {txn.destination}
+                  </span>
+                  <span
+                    className={`shrink-0 text-sm font-semibold ${
+                      isInflow ? "text-[#12B76A]" : "text-[#33A7F5]"
+                    }`}
+                  >
+                    {isInflow
+                      ? formatNaira(txn.amount, { decimals: 0 })
+                      : `-${formatNaira(txn.amount, { decimals: 0 })}`}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-[#667085]">
+                  <span className="truncate">
+                    {txn.reference} &bull; {txn.date}
+                  </span>
+                  <span className="shrink-0 rounded-md bg-[#ECFDF3] px-2 py-0.5 text-[11px] font-medium text-[#027A48]">
+                    {txn.status}
+                  </span>
+                </div>
+              </button>
+            );
+          })
+        )}
       </div>
 
       {/* Pagination Footer */}
@@ -319,7 +330,7 @@ function WalletActivityTable({
             type="button"
             disabled={safePage <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#475467] hover:bg-gray-100 disabled:text-gray-300 cursor-pointer"
+            className="inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-full text-[#475467] hover:bg-gray-100 disabled:text-gray-300 cursor-pointer"
             aria-label="Previous page"
           >
             &lsaquo;
@@ -329,7 +340,7 @@ function WalletActivityTable({
               key={num}
               type="button"
               onClick={() => setPage(num)}
-              className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium cursor-pointer ${
+              className={`inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-full text-xs font-medium cursor-pointer ${
                 num === safePage
                   ? "bg-[#101828] text-white"
                   : "text-[#667085] hover:bg-gray-100"
@@ -342,7 +353,7 @@ function WalletActivityTable({
             type="button"
             disabled={safePage >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#475467] hover:bg-gray-100 disabled:text-gray-300 cursor-pointer"
+            className="inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-full text-[#475467] hover:bg-gray-100 disabled:text-gray-300 cursor-pointer"
             aria-label="Next page"
           >
             &rsaquo;

@@ -54,11 +54,11 @@ export default function TransactionDetailsDrawer({
         role="dialog"
         aria-modal="true"
         aria-label="Transaction Details"
-        className="flex h-full sm:h-auto sm:max-h-[540px] w-full max-w-[390px] flex-col justify-between bg-white sm:rounded-2xl shadow-2xl overflow-hidden"
+        className="flex h-[100dvh] sm:h-auto sm:max-h-[540px] w-full max-w-full sm:max-w-[390px] flex-col justify-between bg-white sm:rounded-2xl shadow-2xl overflow-y-auto"
       >
         <div>
           {/* Header */}
-          <div className="flex items-center justify-between border-b border-[#EAECF0] px-5 py-4">
+          <div className="flex items-center justify-between border-b border-[#EAECF0] px-5 py-3.5 sm:py-4">
             <h2 className="text-base font-medium text-[#101828]">
               Transaction Details
             </h2>
@@ -67,7 +67,7 @@ export default function TransactionDetailsDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close transaction details"
-              className="rounded-lg p-1 text-gray-400 transition hover:bg-gray-100 hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] cursor-pointer"
+              className="inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center rounded-xl text-gray-400 transition hover:bg-gray-100 hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] cursor-pointer"
             >
               <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />

@@ -140,7 +140,7 @@ export default function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4 font-[Inter]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-3 sm:p-4 font-[Inter]"
       onMouseDown={handleBackdropMouseDown}
       onClick={handleBackdropClick}
     >
@@ -151,14 +151,14 @@ export default function Modal({
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         tabIndex={-1}
-        className={`relative w-full max-h-[calc(100vh-2rem)] overflow-y-auto overflow-x-hidden rounded-2xl bg-white text-[#101828] shadow-2xl outline-none transition-[max-width] duration-200 ${className}`}
+        className={`relative w-full max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto overflow-x-hidden rounded-2xl bg-white text-[#101828] shadow-2xl outline-none transition-[max-width] duration-200 ${className}`}
       >
         {showCloseButton && onClose && (
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="absolute right-4 top-4 rounded-lg p-1.5 text-gray-400 transition hover:bg-gray-100 hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] cursor-pointer"
+            className="absolute right-2.5 top-2.5 inline-flex h-11 w-11 items-center justify-center rounded-xl text-gray-400 transition hover:bg-gray-100 hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] cursor-pointer"
           >
             <svg
               className="h-5 w-5"
