@@ -72,6 +72,16 @@ class BrevoEmailServiceTestCase(unittest.TestCase):
         config.FRONTEND_URL = "http://localhost:5173"
         self.assertEqual(config.get_frontend_url(), "https://paysplit-pi.vercel.app")
 
+    def test_normalizes_brevo_base_v3_url_to_smtp_email_endpoint(self):
+        self.assertEqual(
+            config.normalize_brevo_api_url('"https://api.brevo.com/v3"'),
+            "https://api.brevo.com/v3/smtp/email",
+        )
+        self.assertEqual(
+            config.normalize_brevo_api_url("https://api.brevo.com/v3/"),
+            "https://api.brevo.com/v3/smtp/email",
+        )
+
     @patch("app.services.email_service.requests.post")
     def test_sends_brevo_http_request_with_expected_payload(self, mock_post):
         config.PAYSPLIT_ENV = "production"

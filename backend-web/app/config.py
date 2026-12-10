@@ -37,20 +37,37 @@ CORS_ORIGIN_REGEX = os.getenv(
 )
 
 DEFAULT_PROD_FRONTEND_URL = "https://paysplit-pi.vercel.app"
+DEFAULT_BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
+
+
+def _clean_env(name: str, default: str = "") -> str:
+    """Read an env var and strip whitespace plus accidental surrounding quotes."""
+    value = os.getenv(name, default).strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+        value = value[1:-1].strip()
+    return value
+
+
+def normalize_brevo_api_url(raw_url: str) -> str:
+    """Ensure BREVO_API_URL targets Brevo's /v3/smtp/email endpoint."""
+    cleaned = (raw_url or "").strip().strip("\"'").strip().rstrip("/")
+    if not cleaned:
+        return DEFAULT_BREVO_API_URL
+    if cleaned in {"https://api.brevo.com", "https://api.brevo.com/v3"}:
+        return DEFAULT_BREVO_API_URL
+    return cleaned
+
 
 # Transactional email configuration (Brevo HTTP API)
-BREVO_API_KEY = os.getenv("BREVO_API_KEY", "").strip()
-BREVO_API_URL = os.getenv(
-    "BREVO_API_URL", "https://api.brevo.com/v3/smtp/email"
-).strip()
-EMAIL_FROM = os.getenv("EMAIL_FROM", "").strip()
-EMAIL_FROM_NAME = os.getenv("EMAIL_FROM_NAME", "PaySplit").strip() or "PaySplit"
+BREVO_API_KEY = _clean_env("BREVO_API_KEY", "")
+BREVO_API_URL = normalize_brevo_api_url(_clean_env("BREVO_API_URL", DEFAULT_BREVO_API_URL))
+EMAIL_FROM = _clean_env("EMAIL_FROM", "")
+EMAIL_FROM_NAME = _clean_env("EMAIL_FROM_NAME", "PaySplit") or "PaySplit"
 FRONTEND_URL = (
-    os.getenv(
+    _clean_env(
         "FRONTEND_URL",
         DEFAULT_PROD_FRONTEND_URL if not is_dev_env() else "http://localhost:5173",
     )
-    .strip()
     .rstrip("/")
 )
 

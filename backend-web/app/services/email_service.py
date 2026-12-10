@@ -6,7 +6,7 @@ import requests
 
 from .. import config
 
-_EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL_REGEX = re.compile(r"^[^@\s\"'<>]+@[^@\s\"'<>]+\.[^@\s\"'<>]+$")
 
 logger = logging.getLogger("paysplit.email")
 if not logger.handlers:
