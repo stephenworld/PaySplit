@@ -1,12 +1,23 @@
 import base64
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 
+from .. import config
 from ..database import db_session
-from ..helpers import serialize_user, serialize_wallet, utc_iso, utc_now
+from ..helpers import (
+    compute_next_expected_date,
+    parse_payday_day,
+    serialize_user,
+    serialize_wallet,
+    utc_iso,
+    utc_now,
+    validate_phone_for_dial_code,
+)
 from ..schemas import (
     ChangePasswordRequest,
+    CloseAccountRequest,
     NotificationPrefsUpdateRequest,
     ProfileUpdateRequest,
+    SupportRequest,
 )
 from ..security import get_current_user, hash_password, verify_password
 
@@ -71,9 +82,23 @@ def update_profile(
     payload: ProfileUpdateRequest,
     current_user: dict = Depends(get_current_user),
 ):
+    if payload.phone.strip():
+        phone_error = validate_phone_for_dial_code(payload.dial_code, payload.phone)
+        if phone_error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=phone_error,
+            )
+    if parse_payday_day(payload.expected_payday) is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Expected payday must be between the 1st and 31st day of the month.",
+        )
+
     now_iso = utc_iso()
     user_id = current_user["id"]
     normalized_email = payload.email.strip().lower()
+    estimated_next = compute_next_expected_date(payload.expected_payday.strip())
 
     with db_session() as conn:
         conflict = conn.execute(
@@ -104,7 +129,7 @@ def update_profile(
         conn.execute(
             """
             UPDATE salary_profiles
-            SET employer = ?, currency = ?, monthly_salary = ?, expected_payday = ?, updated_at = ?
+            SET employer = ?, currency = ?, monthly_salary = ?, expected_payday = ?, next_split_run = ?, updated_at = ?
             WHERE user_id = ?
             """,
             (
@@ -112,6 +137,7 @@ def update_profile(
                 payload.currency.strip().upper(),
                 payload.monthly_salary,
                 payload.expected_payday.strip(),
+                estimated_next,
                 now_iso,
                 user_id,
             ),
@@ -209,3 +235,84 @@ def change_password(
         )
 
     return {"passwordLastUpdated": updated_date, "hasPassword": True}
+
+
+@router.post("/support", status_code=status.HTTP_201_CREATED)
+def submit_support_request(
+    payload: SupportRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    now_iso = utc_iso()
+    with db_session() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO support_requests (user_id, subject, message, status, created_at)
+            VALUES (?, ?, ?, 'open', ?)
+            """,
+            (
+                current_user["id"],
+                payload.subject.strip(),
+                payload.message.strip(),
+                now_iso,
+            ),
+        )
+        ticket_id = f"SUP-{cursor.lastrowid:05d}"
+
+    return {
+        "ticketId": ticket_id,
+        "message": f"Support ticket {ticket_id} logged. Our team will respond to {current_user['email']}.",
+    }
+
+
+@router.post("/close-account")
+def close_account(
+    payload: CloseAccountRequest,
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+):
+    if payload.confirmation.strip().upper() != "CLOSE":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Type CLOSE to confirm permanent account closure.",
+        )
+
+    if current_user.get("has_password"):
+        if not payload.password or not verify_password(
+            payload.password, current_user["password_hash"]
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Password confirmation failed.",
+            )
+
+    user_id = current_user["id"]
+    now_iso = utc_iso()
+    with db_session() as conn:
+        pending = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM transactions WHERE user_id = ? AND status IN ('Pending', 'Processing')",
+            (user_id,),
+        ).fetchone()
+        if pending and pending["cnt"] > 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Cannot close your account while pending transactions are still settling.",
+            )
+
+        conn.execute(
+            "UPDATE split_rules SET status = 'paused', updated_at = ? WHERE user_id = ? AND status = 'active'",
+            (now_iso, user_id),
+        )
+        conn.execute(
+            "UPDATE users SET account_status = 'closed', closed_at = ? WHERE id = ?",
+            (now_iso, user_id),
+        )
+
+    is_prod = not config.is_dev_env()
+    response.delete_cookie(
+        "paysplit_token",
+        httponly=True,
+        samesite="none" if is_prod else "lax",
+        secure=is_prod,
+        path="/",
+    )
+    return {"closed": True, "message": "Account closed. Financial records remain archived per compliance policy."}

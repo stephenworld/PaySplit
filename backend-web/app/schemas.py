@@ -1,5 +1,20 @@
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+def _validate_strong_password(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if (
+        len(value) < 8
+        or not any(ch.isupper() for ch in value)
+        or not any(ch.islower() for ch in value)
+        or not any(ch.isdigit() for ch in value)
+    ):
+        raise ValueError(
+            "Password must be at least 8 characters and include uppercase, lowercase, and a number."
+        )
+    return value
 
 
 class SignupRequest(BaseModel):
@@ -7,6 +22,11 @@ class SignupRequest(BaseModel):
     last_name: str = Field(min_length=1, max_length=80)
     email: str = Field(min_length=3, max_length=160)
     password: str | None = Field(default=None, min_length=8, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def check_password_strength(cls, v: str | None) -> str | None:
+        return _validate_strong_password(v)
 
 
 class LoginRequest(BaseModel):
@@ -35,6 +55,12 @@ class ResetPasswordRequest(BaseModel):
     code: str = Field(min_length=6, max_length=6)
     new_password: str = Field(min_length=8, max_length=128)
 
+    @field_validator("new_password")
+    @classmethod
+    def check_new_password_strength(cls, v: str) -> str:
+        _validate_strong_password(v)
+        return v
+
 
 class ProfileBasicsRequest(BaseModel):
     country: str = Field(min_length=2, max_length=80)
@@ -46,6 +72,9 @@ class IdentityInitiateRequest(BaseModel):
     region: Literal["nigeria", "international"]
     method: Literal["bvn", "nin", "passport", "license"]
     id_number: str = Field(min_length=6, max_length=32)
+    legal_name: str | None = Field(default=None, max_length=120)
+    date_of_birth: str | None = Field(default=None, max_length=24)
+    residential_address: str | None = Field(default=None, max_length=240)
 
 
 class IdentityVerifyOtpRequest(BaseModel):
@@ -66,6 +95,7 @@ class WalletCreateRequest(BaseModel):
     category: str = Field(min_length=1, max_length=60)
     target_amount: float = Field(default=0, ge=0)
     no_target: bool = False
+    description: str = Field(default="", max_length=250)
     accent: Literal["green", "red", "purple", "blue"] = "green"
 
 
@@ -74,6 +104,7 @@ class WalletUpdateRequest(BaseModel):
     category: str | None = Field(default=None, min_length=1, max_length=60)
     target_amount: float | None = Field(default=None, ge=0)
     no_target: bool | None = None
+    description: str | None = Field(default=None, max_length=250)
     accent: Literal["green", "red", "purple", "blue"] | None = None
 
 
@@ -106,6 +137,7 @@ class SplitRuleCreateRequest(BaseModel):
     beneficiary_id: int | None = None
     method: Literal["fixed", "percentage"]
     value: float = Field(gt=0)
+    status: Literal["active", "draft"] = "active"
 
 
 class SplitRuleUpdateRequest(BaseModel):
@@ -116,6 +148,7 @@ class SplitRuleUpdateRequest(BaseModel):
     beneficiary_id: int | None = None
     method: Literal["fixed", "percentage"] | None = None
     value: float | None = Field(default=None, gt=0)
+    status: Literal["active", "paused", "draft"] | None = None
 
 
 class PartitionSetupRequest(BaseModel):
@@ -158,3 +191,50 @@ class NotificationPrefsUpdateRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str | None = None
     new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_change_password_strength(cls, v: str) -> str:
+        _validate_strong_password(v)
+        return v
+
+
+class SupportRequest(BaseModel):
+    subject: str = Field(min_length=3, max_length=140)
+    message: str = Field(min_length=10, max_length=2000)
+
+
+class CloseAccountRequest(BaseModel):
+    password: str | None = None
+    confirmation: str = Field(min_length=1, max_length=32)
+
+
+class AdminStatusUpdateRequest(BaseModel):
+    account_status: Literal["active", "suspended"] | None = None
+    kyc_status: Literal[
+        "not_started",
+        "in_progress",
+        "pending_review",
+        "approved",
+        "rejected",
+    ] | None = None
+
+
+class AdminPaySalaryRequest(BaseModel):
+    amount: float = Field(gt=0)
+    source: str | None = Field(default=None, max_length=120)
+
+
+class AdminDestinationStatusRequest(BaseModel):
+    status: Literal["active", "paused"]
+
+
+class AdminSettingsUpdateRequest(BaseModel):
+    first_name: str | None = Field(default=None, min_length=1, max_length=80)
+    last_name: str | None = Field(default=None, min_length=1, max_length=80)
+    dial_code: str | None = Field(default=None, min_length=2, max_length=10)
+    phone: str | None = Field(default=None, max_length=24)
+    transfer_fee_ngn: float | None = Field(default=None, ge=0)
+    min_salary_payin_ngn: float | None = Field(default=None, gt=0)
+    max_salary_payin_ngn: float | None = Field(default=None, gt=0)
+    require_kyc_for_splits: bool | None = None

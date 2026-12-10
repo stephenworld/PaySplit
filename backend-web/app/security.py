@@ -73,4 +73,67 @@ def get_current_user(request: Request) -> dict:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account not found.",
         )
+    account_status = row["account_status"] or "active"
+    if account_status != "active":
+        detail = (
+            "This account has been closed."
+            if account_status == "closed"
+            else "Your account is suspended. Please contact support."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=detail,
+        )
     return dict(row)
+
+
+def is_user_financially_eligible(current_user: dict) -> tuple[bool, str]:
+    """Check whether a user meets verification and KYC requirements for financial execution."""
+    if not current_user.get("is_verified"):
+        return False, "Verify your email address before performing financial actions."
+    if (current_user.get("account_status") or "active") != "active":
+        return False, "Your account is suspended. Please contact support."
+
+    require_kyc = True
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT require_kyc_for_splits FROM platform_settings WHERE id = 1"
+        ).fetchone()
+        if row is not None:
+            require_kyc = bool(row["require_kyc_for_splits"])
+
+    if require_kyc:
+        kyc_ok = (
+            current_user.get("kyc_status") == "approved"
+            or bool(current_user.get("onboarding_completed"))
+        )
+        if not kyc_ok or not current_user.get("account_number"):
+            return (
+                False,
+                "Complete KYC identity verification and salary account provisioning to unlock financial actions.",
+            )
+
+    return True, ""
+
+
+def require_financial_eligibility(
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    """Enforce verified KYC and active account eligibility on restricted financial routes."""
+    eligible, reason = is_user_financially_eligible(current_user)
+    if not eligible:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=reason,
+        )
+    return current_user
+
+
+def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    """Enforce admin or super_admin role verified freshly against the database."""
+    if current_user.get("role") not in {"admin", "super_admin"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges are required for this action.",
+        )
+    return current_user

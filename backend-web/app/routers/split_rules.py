@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from ..database import db_session
 from ..helpers import (
@@ -8,7 +8,17 @@ from ..helpers import (
     utc_iso,
 )
 from ..schemas import SplitRuleCreateRequest, SplitRuleUpdateRequest
-from ..security import get_current_user
+from ..security import (
+    get_current_user,
+    is_user_financially_eligible,
+    require_financial_eligibility,
+)
+from ..services.ledger_service import get_idempotent_response, save_idempotent_response
+from ..services.split_service import (
+    run_manual_split,
+    serialize_execution,
+    serialize_execution_item,
+)
 
 router = APIRouter(prefix="/split-rules", tags=["split-rules"])
 
@@ -52,6 +62,41 @@ def _resolve_destination(
             detail="Target beneficiary not found.",
         )
     return None, ben["id"], f"{ben['name']} ({ben['bank_name']})"
+
+
+def _ensure_unique_destination_rule(
+    conn,
+    user_id: int,
+    destination_type: str,
+    wallet_id: int | None,
+    beneficiary_id: int | None,
+    exclude_rule_id: int | None = None,
+) -> None:
+    """Enforce PRD FR-14: at most one split rule per Wallet or Beneficiary."""
+    if destination_type == "wallet" and wallet_id is not None:
+        existing = conn.execute(
+            """
+            SELECT id, name FROM split_rules
+            WHERE user_id = ? AND wallet_id = ? AND (? IS NULL OR id != ?)
+            """,
+            (user_id, wallet_id, exclude_rule_id, exclude_rule_id),
+        ).fetchone()
+    elif destination_type == "beneficiary" and beneficiary_id is not None:
+        existing = conn.execute(
+            """
+            SELECT id, name FROM split_rules
+            WHERE user_id = ? AND beneficiary_id = ? AND (? IS NULL OR id != ?)
+            """,
+            (user_id, beneficiary_id, exclude_rule_id, exclude_rule_id),
+        ).fetchone()
+    else:
+        existing = None
+
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"This destination already has a split rule ({existing['name']}). Please reconfigure the existing rule instead.",
+        )
 
 
 def _validate_allocation_budget(
@@ -102,10 +147,134 @@ def _validate_allocation_budget(
 def list_split_rules(current_user: dict = Depends(get_current_user)):
     with db_session() as conn:
         rows = conn.execute(
-            "SELECT * FROM split_rules WHERE user_id = ? ORDER BY priority ASC, id DESC",
+            "SELECT * FROM split_rules WHERE user_id = ? ORDER BY priority ASC, id ASC",
             (current_user["id"],),
         ).fetchall()
     return {"splitRules": [serialize_split_rule(row) for row in rows]}
+
+
+@router.get("/executions")
+def list_split_executions(
+    limit: int = Query(default=20, ge=1, le=50),
+    current_user: dict = Depends(get_current_user),
+):
+    user_id = current_user["id"]
+    with db_session() as conn:
+        exec_rows = conn.execute(
+            """
+            SELECT * FROM split_executions
+            WHERE user_id = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (user_id, limit),
+        ).fetchall()
+        executions = []
+        for ex in exec_rows:
+            item_rows = conn.execute(
+                """
+                SELECT * FROM split_execution_items
+                WHERE execution_id = ?
+                ORDER BY priority ASC, id ASC
+                """,
+                (ex["id"],),
+            ).fetchall()
+            executions.append(
+                serialize_execution(
+                    ex, items=[serialize_execution_item(i) for i in item_rows]
+                )
+            )
+    return {"executions": executions}
+
+
+@router.get("/executions/{execution_id}")
+def get_split_execution_detail(
+    execution_id: int,
+    current_user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        ex = conn.execute(
+            "SELECT * FROM split_executions WHERE id = ? AND user_id = ?",
+            (execution_id, current_user["id"]),
+        ).fetchone()
+        if not ex:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Split execution record not found.",
+            )
+        item_rows = conn.execute(
+            """
+            SELECT * FROM split_execution_items
+            WHERE execution_id = ?
+            ORDER BY priority ASC, id ASC
+            """,
+            (execution_id,),
+        ).fetchall()
+    return {
+        "execution": serialize_execution(
+            ex, items=[serialize_execution_item(i) for i in item_rows]
+        )
+    }
+
+
+@router.post("/run-now")
+def trigger_manual_split_run(
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    current_user: dict = Depends(require_financial_eligibility),
+):
+    """FR-18: Manually evaluate active rules against available unallocated salary balance."""
+    user_id = current_user["id"]
+    with db_session(immediate=True) as conn:
+        cached = get_idempotent_response(
+            conn,
+            user_id=user_id,
+            scope="split_run_now",
+            idempotency_key=idempotency_key,
+        )
+        if cached is not None:
+            return cached
+
+        salary_row = conn.execute(
+            "SELECT salary_balance FROM salary_profiles WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        available = float(salary_row["salary_balance"]) if salary_row else 0.0
+        if available <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="No available unallocated salary balance to split.",
+            )
+
+        active_count = int(
+            conn.execute(
+                "SELECT COUNT(*) AS cnt FROM split_rules WHERE user_id = ? AND status = 'active'",
+                (user_id,),
+            ).fetchone()["cnt"]
+        )
+        if active_count == 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Activate at least one split rule before running a manual split.",
+            )
+
+        execution = run_manual_split(conn, user_id=user_id)
+        updated_salary = conn.execute(
+            "SELECT salary_balance FROM salary_profiles WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        payload = {
+            "execution": execution,
+            "salaryBalance": float(updated_salary["salary_balance"]) if updated_salary else 0.0,
+        }
+        save_idempotent_response(
+            conn,
+            user_id=user_id,
+            scope="split_run_now",
+            idempotency_key=idempotency_key,
+            payload=payload,
+            resource_id=execution["id"],
+        )
+    return payload
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -116,6 +285,14 @@ def create_split_rule(
     now_iso = utc_iso()
     user_id = current_user["id"]
 
+    if payload.status == "active":
+        eligible, reason = is_user_financially_eligible(current_user)
+        if not eligible:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=reason,
+            )
+
     with db_session() as conn:
         wallet_id, beneficiary_id, label = _resolve_destination(
             conn,
@@ -124,7 +301,11 @@ def create_split_rule(
             payload.wallet_id,
             payload.beneficiary_id,
         )
-        _validate_allocation_budget(conn, user_id, payload.method, payload.value)
+        _ensure_unique_destination_rule(
+            conn, user_id, payload.destination_type, wallet_id, beneficiary_id
+        )
+        if payload.status == "active":
+            _validate_allocation_budget(conn, user_id, payload.method, payload.value)
 
         count_row = conn.execute(
             "SELECT COUNT(*) AS cnt FROM split_rules WHERE user_id = ?",
@@ -138,7 +319,7 @@ def create_split_rule(
                 user_id, name, priority, destination_type, wallet_id, beneficiary_id,
                 destination_label, method, value, status, color, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 user_id,
@@ -150,6 +331,7 @@ def create_split_rule(
                 label,
                 payload.method,
                 payload.value,
+                payload.status,
                 color,
                 now_iso,
                 now_iso,
@@ -183,25 +365,46 @@ def update_split_rule(
                 detail="Split rule not found.",
             )
 
+        next_status = payload.status or existing["status"]
+        if next_status == "active":
+            eligible, reason = is_user_financially_eligible(current_user)
+            if not eligible:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=reason,
+                )
+
         next_type = payload.destination_type or existing["destination_type"]
-        next_wallet_id = (
-            payload.wallet_id
-            if payload.wallet_id is not None
-            else existing["wallet_id"]
-        )
-        next_ben_id = (
-            payload.beneficiary_id
-            if payload.beneficiary_id is not None
-            else existing["beneficiary_id"]
-        )
+        if next_type == "wallet":
+            next_wallet_id = (
+                payload.wallet_id
+                if payload.wallet_id is not None
+                else existing["wallet_id"]
+            )
+            next_ben_id = None
+        else:
+            next_wallet_id = None
+            next_ben_id = (
+                payload.beneficiary_id
+                if payload.beneficiary_id is not None
+                else existing["beneficiary_id"]
+            )
         wallet_id, beneficiary_id, label = _resolve_destination(
             conn, user_id, next_type, next_wallet_id, next_ben_id
+        )
+        _ensure_unique_destination_rule(
+            conn,
+            user_id,
+            next_type,
+            wallet_id,
+            beneficiary_id,
+            exclude_rule_id=rule_id,
         )
 
         next_method = payload.method or existing["method"]
         next_value = float(payload.value) if payload.value is not None else float(existing["value"])
 
-        if existing["status"] == "active":
+        if next_status == "active":
             _validate_allocation_budget(
                 conn, user_id, next_method, next_value, exclude_rule_id=rule_id
             )
@@ -210,7 +413,7 @@ def update_split_rule(
             """
             UPDATE split_rules
             SET name = ?, priority = ?, destination_type = ?, wallet_id = ?, beneficiary_id = ?,
-                destination_label = ?, method = ?, value = ?, updated_at = ?
+                destination_label = ?, method = ?, value = ?, status = ?, updated_at = ?
             WHERE id = ? AND user_id = ?
             """,
             (
@@ -222,6 +425,7 @@ def update_split_rule(
                 label,
                 next_method,
                 next_value,
+                next_status,
                 now_iso,
                 rule_id,
                 user_id,
@@ -256,6 +460,12 @@ def toggle_split_rule(
 
         next_status = "paused" if existing["status"] == "active" else "active"
         if next_status == "active":
+            eligible, reason = is_user_financially_eligible(current_user)
+            if not eligible:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=reason,
+                )
             _validate_allocation_budget(
                 conn,
                 user_id,

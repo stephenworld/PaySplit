@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from ..database import db_session
 from ..helpers import serialize_transaction
 from ..security import get_current_user
+from ..services.pdf_service import build_receipt_pdf, build_statement_pdf
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
 
@@ -18,6 +19,8 @@ def _build_filters(
     direction: str | None,
     wallet_id: int | None,
     beneficiary_id: int | None,
+    date_from: str | None = None,
+    date_to: str | None = None,
 ) -> tuple[str, list]:
     clauses = ["user_id = ?"]
     params: list = [user_id]
@@ -37,6 +40,12 @@ def _build_filters(
     if beneficiary_id is not None:
         clauses.append("beneficiary_id = ?")
         params.append(beneficiary_id)
+    if date_from and date_from.strip():
+        clauses.append("SUBSTR(created_at, 1, 10) >= ?")
+        params.append(date_from.strip())
+    if date_to and date_to.strip():
+        clauses.append("SUBSTR(created_at, 1, 10) <= ?")
+        params.append(date_to.strip())
     if search and search.strip():
         like = f"%{search.strip()}%"
         clauses.append("(reference LIKE ? OR destination LIKE ? OR category LIKE ?)")
@@ -53,6 +62,8 @@ def list_transactions(
     direction: str | None = Query(default="all"),
     wallet_id: int | None = None,
     beneficiary_id: int | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=10, ge=1, le=100),
     current_user: dict = Depends(get_current_user),
@@ -65,6 +76,8 @@ def list_transactions(
         direction,
         wallet_id,
         beneficiary_id,
+        date_from,
+        date_to,
     )
 
     with db_session() as conn:
@@ -96,10 +109,22 @@ def export_transactions_csv(
     type: str | None = Query(default="all"),
     status_filter: str | None = Query(default="all", alias="status"),
     direction: str | None = Query(default="all"),
+    wallet_id: int | None = None,
+    beneficiary_id: int | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
     current_user: dict = Depends(get_current_user),
 ):
     where_sql, params = _build_filters(
-        current_user["id"], search, type, status_filter, direction, None, None
+        current_user["id"],
+        search,
+        type,
+        status_filter,
+        direction,
+        wallet_id,
+        beneficiary_id,
+        date_from,
+        date_to,
     )
 
     with db_session() as conn:
@@ -111,7 +136,7 @@ def export_transactions_csv(
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(
-        ["Reference", "Destination", "Type", "Category", "Date", "Status", "Amount"]
+        ["Reference", "Provider Ref", "Destination", "Type", "Category", "Date", "Status", "Amount"]
     )
     for row in rows:
         signed_amount = (
@@ -122,6 +147,7 @@ def export_transactions_csv(
         writer.writerow(
             [
                 row["reference"],
+                row["provider_ref"] if "provider_ref" in row.keys() else "",
                 row["destination"],
                 row["destination_type"],
                 row["category"],
@@ -140,6 +166,95 @@ def export_transactions_csv(
     )
 
 
+@router.get("/export/pdf")
+def export_transactions_pdf(
+    search: str | None = None,
+    type: str | None = Query(default="all"),
+    status_filter: str | None = Query(default="all", alias="status"),
+    direction: str | None = Query(default="all"),
+    wallet_id: int | None = None,
+    beneficiary_id: int | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    current_user: dict = Depends(get_current_user),
+):
+    where_sql, params = _build_filters(
+        current_user["id"],
+        search,
+        type,
+        status_filter,
+        direction,
+        wallet_id,
+        beneficiary_id,
+        date_from,
+        date_to,
+    )
+    with db_session() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM transactions WHERE {where_sql} ORDER BY id DESC",
+            params,
+        ).fetchall()
+
+    period_label = (
+        f"{date_from or 'Start'} to {date_to or 'Present'}"
+        if (date_from or date_to)
+        else "All Recorded Dates"
+    )
+    pdf_bytes = build_statement_pdf(
+        user=current_user,
+        rows=[dict(r) for r in rows],
+        period_label=period_label,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": 'attachment; filename="paysplit-statement.pdf"'
+        },
+    )
+
+
+@router.get("/{transaction_id}/receipt")
+def download_transaction_receipt(
+    transaction_id: int,
+    current_user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM transactions WHERE id = ? AND user_id = ?",
+            (transaction_id, current_user["id"]),
+        ).fetchone()
+        if not row:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Transaction not found.",
+            )
+        if row["status"] != "Success":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Receipts are only available for completed (Success) transactions.",
+            )
+        item_row = conn.execute(
+            "SELECT rule_name FROM split_execution_items WHERE transaction_id = ?",
+            (transaction_id,),
+        ).fetchone()
+
+    serialized = serialize_transaction(row)
+    pdf_bytes = build_receipt_pdf(
+        user=current_user,
+        txn=serialized,
+        rule_name=item_row["rule_name"] if item_row else "",
+    )
+    safe_ref = row["reference"].replace("/", "-")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="receipt-{safe_ref}.pdf"'
+        },
+    )
+
+
 @router.get("/{transaction_id}")
 def get_transaction_detail(
     transaction_id: int,
@@ -150,9 +265,17 @@ def get_transaction_detail(
             "SELECT * FROM transactions WHERE id = ? AND user_id = ?",
             (transaction_id, current_user["id"]),
         ).fetchone()
-    if not row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Transaction not found.",
-        )
-    return {"transaction": serialize_transaction(row)}
+        if not row:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Transaction not found.",
+            )
+        item_row = conn.execute(
+            "SELECT rule_name FROM split_execution_items WHERE transaction_id = ?",
+            (transaction_id,),
+        ).fetchone()
+
+    serialized = serialize_transaction(row)
+    if item_row:
+        serialized["ruleName"] = item_row["rule_name"]
+    return {"transaction": serialized}

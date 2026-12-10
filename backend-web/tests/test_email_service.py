@@ -9,6 +9,7 @@ from app.routers.auth import signup
 from app.schemas import SignupRequest
 from app.services.email_service import (
     EmailDeliveryError,
+    dispatch_event_email,
     send_otp_email,
     validate_email_config,
 )
@@ -176,6 +177,97 @@ class BrevoEmailServiceTestCase(unittest.TestCase):
                     ).fetchone()
                 self.assertIsNone(user_row)
                 self.assertEqual(otp_row["used"], 1)
+            finally:
+                config.DATABASE_PATH = orig_db
+                database.DATABASE_PATH = orig_db_mod
+
+    @patch("app.services.email_service.requests.post")
+    def test_event_emails_respect_preferences_dedup_and_masking(self, mock_post):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "events_test.db"
+            orig_db = config.DATABASE_PATH
+            orig_db_mod = database.DATABASE_PATH
+            config.DATABASE_PATH = db_path
+            database.DATABASE_PATH = db_path
+            database.init_db()
+
+            try:
+                config.PAYSPLIT_ENV = "production"
+                config.BREVO_API_KEY = "xkeysib-test-key"
+                config.EMAIL_FROM = "noreply@paysplit.app"
+                config.FRONTEND_URL = "https://paysplit-pi.vercel.app"
+
+                mock_response = MagicMock()
+                mock_response.status_code = 201
+                mock_response.json.return_value = {"messageId": "<evt-1@brevo>"}
+                mock_post.return_value = mock_response
+
+                with database.db_session() as conn:
+                    cur = conn.execute(
+                        """
+                        INSERT INTO users (
+                            first_name, last_name, email, password_hash,
+                            account_id, member_since, password_updated_at, created_at
+                        )
+                        VALUES ('Ada', 'Lovelace', 'ada.events@example.com', 'hash', 'USER99', 'Dec 2026', '10.12.2026', '2026-12-10T10:00:00Z')
+                        """
+                    )
+                    from app.helpers import seed_new_user_records
+
+                    user_id = cur.lastrowid
+                    seed_new_user_records(conn, user_id)
+
+                    # 1. Welcome email sends and deduplicates on repeated event_key
+                    self.assertTrue(
+                        dispatch_event_email(
+                            conn,
+                            user_id=user_id,
+                            event_type="welcome",
+                            event_key=f"welcome:{user_id}",
+                            is_mandatory=True,
+                        )
+                    )
+                    self.assertFalse(
+                        dispatch_event_email(
+                            conn,
+                            user_id=user_id,
+                            event_type="welcome",
+                            event_key=f"welcome:{user_id}",
+                            is_mandatory=True,
+                        )
+                    )
+                    self.assertEqual(mock_post.call_count, 1)
+
+                    # 2. Optional notification respects user opt-out
+                    conn.execute(
+                        "UPDATE notification_preferences SET enabled = 0 WHERE user_id = ? AND pref_key = 'email-salary-received'",
+                        (user_id,),
+                    )
+                    self.assertFalse(
+                        dispatch_event_email(
+                            conn,
+                            user_id=user_id,
+                            event_type="salary_received",
+                            event_key="salary:PAY-1",
+                            details={"amount": 500000, "sourceLabel": "Acme", "payId": "PAY-1"},
+                            preference_key="email-salary-received",
+                        )
+                    )
+                    self.assertEqual(mock_post.call_count, 1)
+
+                    # 3. KYC verification result masks account number
+                    self.assertTrue(
+                        dispatch_event_email(
+                            conn,
+                            user_id=user_id,
+                            event_type="verification_result",
+                            event_key="kyc:approved",
+                            details={"kycStatus": "approved", "maskedAccountNumber": "*****4321"},
+                            is_mandatory=True,
+                        )
+                    )
+                    _, kwargs = mock_post.call_args
+                    self.assertIn("*****4321", kwargs["json"]["htmlContent"])
             finally:
                 config.DATABASE_PATH = orig_db
                 database.DATABASE_PATH = orig_db_mod

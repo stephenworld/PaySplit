@@ -1,8 +1,12 @@
 from contextlib import contextmanager
+from datetime import datetime, timezone
+import secrets
 import sqlite3
 from typing import Iterator
 
-from .config import DATABASE_PATH
+import bcrypt
+
+from . import config
 
 DEFAULT_BANKS = [
     ("044", "Access Bank"),
@@ -35,7 +39,10 @@ DEFAULT_NOTIFICATION_PREFS = [
     ("sms", "sms-security-otp", "Login & high-value transfer security alerts", 1),
     ("sms", "sms-failed-transfer", "Urgent SMS notice on failed bank payouts", 0),
     ("sms", "sms-monthly-summary", "End-of-month split balance summary", 0),
-    ("email", "email-monthly-statement", "Monthly PDF & CSV statement delivery", 1),
+    ("email", "email-salary-received", "Salary received confirmation emails", 1),
+    ("email", "email-disbursement-receipt", "Successful disbursement receipt emails", 1),
+    ("email", "email-failed-transfer", "Failed transfer & skipped-rule alerts", 1),
+    ("email", "email-monthly-statement", "Monthly PDF & CSV statement & split summary", 1),
     ("email", "email-rule-updates", "Split rule creation & modification receipts", 1),
     ("email", "email-security-alerts", "Password & KYC verification status emails", 1),
     ("email", "email-product-updates", "Product announcements & feature guides", 0),
@@ -43,8 +50,8 @@ DEFAULT_NOTIFICATION_PREFS = [
 
 
 def get_connection() -> sqlite3.Connection:
-    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DATABASE_PATH), check_same_thread=False, timeout=30.0)
+    config.DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(config.DATABASE_PATH), check_same_thread=False, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA busy_timeout = 5000;")
@@ -53,6 +60,71 @@ def get_connection() -> sqlite3.Connection:
     except sqlite3.OperationalError:
         pass
     return conn
+
+
+def _ensure_column(
+    conn: sqlite3.Connection,
+    table: str,
+    column: str,
+    definition: str,
+) -> None:
+    cols = {
+        row["name"]
+        for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+    }
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
+def _seed_initial_admin(conn: sqlite3.Connection) -> None:
+    email = (config.ADMIN_SEED_EMAIL or "").strip().lower()
+    password = config.ADMIN_SEED_PASSWORD or ""
+    if not email or not password:
+        return
+
+    existing = conn.execute(
+        "SELECT id, role FROM users WHERE email = ?",
+        (email,),
+    ).fetchone()
+    if existing:
+        if existing["role"] not in {"admin", "super_admin"}:
+            conn.execute(
+                "UPDATE users SET role = 'super_admin', is_verified = 1 WHERE id = ?",
+                (existing["id"],),
+            )
+        return
+
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    password_hash = bcrypt.hashpw(
+        password.encode("utf-8"), bcrypt.gensalt()
+    ).decode("utf-8")
+    account_id = f"ADMIN{secrets.randbelow(900000) + 100000}"
+
+    cursor = conn.execute(
+        """
+        INSERT INTO users (
+            first_name, last_name, email, phone, dial_code, password_hash, has_password,
+            is_verified, account_id, tier, member_since, password_updated_at,
+            onboarding_completed, role, account_status, kyc_status, created_at
+        )
+        VALUES (?, ?, ?, '', '+234', ?, 1, 1, ?, 'Tier 2', ?, ?, 1, 'super_admin', 'active', 'approved', ?)
+        """,
+        (
+            config.ADMIN_SEED_FIRST_NAME,
+            config.ADMIN_SEED_LAST_NAME,
+            email,
+            password_hash,
+            account_id,
+            now.strftime("%B %Y"),
+            now.strftime("%d.%m.%Y"),
+            now_iso,
+        ),
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO salary_profiles (user_id, updated_at) VALUES (?, ?)",
+        (cursor.lastrowid, now_iso),
+    )
 
 
 def check_db_health() -> bool:
@@ -66,9 +138,11 @@ def check_db_health() -> bool:
 
 
 @contextmanager
-def db_session() -> Iterator[sqlite3.Connection]:
+def db_session(*, immediate: bool = False) -> Iterator[sqlite3.Connection]:
     conn = get_connection()
     try:
+        if immediate:
+            conn.execute("BEGIN IMMEDIATE")
         yield conn
         conn.commit()
     except Exception:
@@ -238,7 +312,180 @@ def init_db() -> None:
                 account_name TEXT NOT NULL,
                 UNIQUE (bank_name, account_number)
             );
+
+            CREATE TABLE IF NOT EXISTS split_executions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                pay_id TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL,
+                initiated_by_admin_id INTEGER,
+                is_test_payin INTEGER NOT NULL DEFAULT 0,
+                source_label TEXT NOT NULL DEFAULT '',
+                submitted_amount REAL NOT NULL,
+                allocated_wallets_total REAL NOT NULL DEFAULT 0,
+                allocated_beneficiaries_total REAL NOT NULL DEFAULT 0,
+                remaining_amount REAL NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'Completed',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS split_execution_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                execution_id INTEGER NOT NULL,
+                rule_id INTEGER,
+                rule_name TEXT NOT NULL,
+                destination_type TEXT NOT NULL,
+                destination_label TEXT NOT NULL,
+                method TEXT NOT NULL,
+                value REAL NOT NULL,
+                priority INTEGER NOT NULL,
+                requested_amount REAL NOT NULL,
+                allocated_amount REAL NOT NULL,
+                available_before REAL NOT NULL,
+                status TEXT NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
+                transaction_id INTEGER,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (execution_id) REFERENCES split_executions (id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS admin_audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                admin_user_id INTEGER NOT NULL,
+                admin_email TEXT NOT NULL,
+                action TEXT NOT NULL,
+                target_type TEXT NOT NULL,
+                target_id TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL,
+                details_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS platform_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                transfer_fee_ngn REAL NOT NULL DEFAULT 0,
+                min_salary_payin_ngn REAL NOT NULL DEFAULT 1000,
+                max_salary_payin_ngn REAL NOT NULL DEFAULT 50000000,
+                require_kyc_for_splits INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL,
+                updated_by_admin_id INTEGER
+            );
+
+            CREATE TABLE IF NOT EXISTS ledger_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                journal_ref TEXT NOT NULL,
+                user_id INTEGER NOT NULL,
+                transaction_id INTEGER,
+                execution_id INTEGER,
+                account_type TEXT NOT NULL,
+                account_id TEXT NOT NULL DEFAULT '',
+                entry_side TEXT NOT NULL CHECK (entry_side IN ('debit', 'credit')),
+                amount REAL NOT NULL CHECK (amount > 0),
+                description TEXT NOT NULL DEFAULT '',
+                is_test INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_ledger_entries_user_ref
+            ON ledger_entries (user_id, journal_ref);
+
+            CREATE TABLE IF NOT EXISTS idempotency_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                scope TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                resource_id INTEGER,
+                response_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE (user_id, scope, idempotency_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS notification_email_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                event_key TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE (user_id, event_key),
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS support_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                subject TEXT NOT NULL,
+                message TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
             """
+        )
+
+        # Idempotent column migrations for existing SQLite databases
+        _ensure_column(conn, "users", "role", "TEXT NOT NULL DEFAULT 'user'")
+        _ensure_column(conn, "users", "account_status", "TEXT NOT NULL DEFAULT 'active'")
+        _ensure_column(conn, "users", "kyc_status", "TEXT NOT NULL DEFAULT 'not_started'")
+        _ensure_column(conn, "users", "kyc_legal_name", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "kyc_dob", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "kyc_address", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "closed_at", "TEXT")
+        conn.execute(
+            "UPDATE users SET kyc_status = 'approved' WHERE onboarding_completed = 1 AND kyc_status = 'not_started'"
+        )
+
+        _ensure_column(conn, "transactions", "execution_id", "INTEGER")
+        _ensure_column(conn, "transactions", "is_test", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "transactions", "provider_ref", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "transactions", "failure_reason", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "transactions", "retry_count", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "transactions", "last_retry_at", "TEXT")
+        _ensure_column(
+            conn,
+            "split_executions",
+            "execution_type",
+            "TEXT NOT NULL DEFAULT 'automatic'",
+        )
+        _ensure_column(conn, "wallets", "description", "TEXT NOT NULL DEFAULT ''")
+
+        # Deduplicate any pre-existing multi-rule rows before enforcing one rule per destination
+        conn.execute(
+            """
+            DELETE FROM split_rules
+            WHERE wallet_id IS NOT NULL
+              AND id NOT IN (
+                SELECT MIN(id) FROM split_rules WHERE wallet_id IS NOT NULL GROUP BY user_id, wallet_id
+              )
+            """
+        )
+        conn.execute(
+            """
+            DELETE FROM split_rules
+            WHERE beneficiary_id IS NOT NULL
+              AND id NOT IN (
+                SELECT MIN(id) FROM split_rules WHERE beneficiary_id IS NOT NULL GROUP BY user_id, beneficiary_id
+              )
+            """
+        )
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_split_rules_unique_wallet
+            ON split_rules (user_id, wallet_id) WHERE wallet_id IS NOT NULL
+            """
+        )
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_split_rules_unique_beneficiary
+            ON split_rules (user_id, beneficiary_id) WHERE beneficiary_id IS NOT NULL
+            """
+        )
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            "INSERT OR IGNORE INTO platform_settings (id, updated_at) VALUES (1, ?)",
+            (now_iso,),
         )
 
         conn.executemany(
@@ -252,3 +499,22 @@ def init_db() -> None:
             """,
             DEFAULT_BANK_DIRECTORY,
         )
+
+        _seed_initial_admin(conn)
+
+        # Backfill any newly added notification preference defaults for existing accounts
+        user_ids = [
+            row["id"]
+            for row in conn.execute("SELECT id FROM users WHERE role = 'user'").fetchall()
+        ]
+        for uid in user_ids:
+            conn.executemany(
+                """
+                INSERT OR IGNORE INTO notification_preferences (user_id, channel, pref_key, label, enabled)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                [
+                    (uid, channel, pref_key, label, enabled)
+                    for channel, pref_key, label, enabled in DEFAULT_NOTIFICATION_PREFS
+                ],
+            )

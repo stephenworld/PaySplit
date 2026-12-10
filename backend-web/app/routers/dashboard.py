@@ -1,33 +1,54 @@
-from datetime import datetime
-from fastapi import APIRouter, Depends
+from datetime import datetime, timedelta
+from typing import Literal
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from ..database import db_session
 from ..helpers import (
+    compute_next_expected_date,
     compute_rule_amount,
+    parse_payday_day,
     serialize_beneficiary,
     serialize_split_rule,
     serialize_transaction,
     serialize_user,
     serialize_wallet,
     utc_iso,
+    utc_now,
 )
 from ..schemas import PartitionSetupRequest, SalaryDepositRequest
-from ..security import get_current_user
+from ..security import get_current_user, require_financial_eligibility
+from ..services.ledger_service import get_idempotent_response, save_idempotent_response
+from ..services.split_service import execute_salary_split
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
-def _build_cash_flow_series(transactions: list[dict]) -> list[dict]:
+PERIOD_DAYS = {
+    "30d": 30,
+    "3m": 92,
+    "6m": 183,
+    "12m": 366,
+}
+
+
+def _build_cash_flow_series(transactions: list[dict], period: str = "6m") -> list[dict]:
     if not transactions:
         return []
 
+    cutoff = utc_now() - timedelta(days=PERIOD_DAYS.get(period, 183))
     buckets: dict[str, dict] = {}
     for txn in transactions:
+        if txn.get("is_test"):
+            continue
+        if txn.get("status") not in ("Success", "Completed"):
+            continue
         try:
             dt = datetime.fromisoformat(txn["created_at"])
-            label = dt.strftime("%b %y")
         except ValueError:
             continue
+        if dt < cutoff:
+            continue
+        label = dt.strftime("%b %y")
         if label not in buckets:
             buckets[label] = {"month": label, "wallets": 0.0, "beneficiaries": 0.0}
         if txn["type"] == "wallet" and txn["direction"] == "outflow":
@@ -35,37 +56,37 @@ def _build_cash_flow_series(transactions: list[dict]) -> list[dict]:
         elif txn["type"] == "beneficiary":
             buckets[label]["beneficiaries"] += float(txn["amount"])
 
-    return list(buckets.values())[-9:]
+    return list(buckets.values())[-12:]
 
 
-@router.get("/summary")
-def get_dashboard_summary(current_user: dict = Depends(get_current_user)):
+def _build_dashboard_summary(
+    conn, current_user: dict, period: str = "6m"
+) -> dict:
     user_id = current_user["id"]
-    with db_session() as conn:
-        salary_row = conn.execute(
-            "SELECT * FROM salary_profiles WHERE user_id = ?",
-            (user_id,),
-        ).fetchone()
-        wallet_rows = conn.execute(
-            "SELECT * FROM wallets WHERE user_id = ? ORDER BY id DESC",
-            (user_id,),
-        ).fetchall()
-        beneficiary_rows = conn.execute(
-            "SELECT * FROM beneficiaries WHERE user_id = ? ORDER BY id DESC",
-            (user_id,),
-        ).fetchall()
-        rule_rows = conn.execute(
-            "SELECT * FROM split_rules WHERE user_id = ? ORDER BY priority ASC, id DESC",
-            (user_id,),
-        ).fetchall()
-        txn_rows = conn.execute(
-            "SELECT * FROM transactions WHERE user_id = ? ORDER BY id DESC LIMIT 50",
-            (user_id,),
-        ).fetchall()
-        notif_rows = conn.execute(
-            "SELECT * FROM notifications WHERE user_id = ? AND is_read = 0 ORDER BY id DESC",
-            (user_id,),
-        ).fetchall()
+    salary_row = conn.execute(
+        "SELECT * FROM salary_profiles WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()
+    wallet_rows = conn.execute(
+        "SELECT * FROM wallets WHERE user_id = ? ORDER BY id DESC",
+        (user_id,),
+    ).fetchall()
+    beneficiary_rows = conn.execute(
+        "SELECT * FROM beneficiaries WHERE user_id = ? ORDER BY id DESC",
+        (user_id,),
+    ).fetchall()
+    rule_rows = conn.execute(
+        "SELECT * FROM split_rules WHERE user_id = ? ORDER BY priority ASC, id ASC",
+        (user_id,),
+    ).fetchall()
+    txn_rows = conn.execute(
+        "SELECT * FROM transactions WHERE user_id = ? ORDER BY id DESC LIMIT 200",
+        (user_id,),
+    ).fetchall()
+    notif_rows = conn.execute(
+        "SELECT * FROM notifications WHERE user_id = ? AND is_read = 0 ORDER BY id DESC",
+        (user_id,),
+    ).fetchall()
 
     salary_profile = dict(salary_row) if salary_row else {}
     monthly_salary = float(salary_profile.get("monthly_salary", 0))
@@ -93,13 +114,16 @@ def get_dashboard_summary(current_user: dict = Depends(get_current_user)):
         bool(salary_profile.get("partitions_configured")) or salary_balance > 0
     )
 
+    expected_payday = salary_profile.get("expected_payday", "28th")
+    next_expected_date = compute_next_expected_date(expected_payday)
+
     return {
         "user": serialize_user(current_user),
         "salaryIncome": {
             "employer": salary_profile.get("employer", ""),
             "currency": salary_profile.get("currency", "NGN"),
             "monthlySalary": monthly_salary,
-            "expectedPayday": salary_profile.get("expected_payday", "28th"),
+            "expectedPayday": expected_payday,
         },
         "salaryBalance": salary_balance,
         "splitAllocation": split_allocation,
@@ -113,8 +137,9 @@ def get_dashboard_summary(current_user: dict = Depends(get_current_user)):
             "label": salary_profile.get("payment_label", ""),
             "last4": salary_profile.get("payment_last4", ""),
         },
-        "nextSplitRun": salary_profile.get("next_split_run") or (
-            f"Every {salary_profile.get('expected_payday', '28th')}"
+        "nextExpectedSalaryDate": next_expected_date,
+        "nextSplitRun": (
+            salary_profile.get("next_split_run") or next_expected_date
             if active_rules
             else None
         ),
@@ -123,7 +148,8 @@ def get_dashboard_summary(current_user: dict = Depends(get_current_user)):
         "beneficiaries": [serialize_beneficiary(b) for b in beneficiary_rows],
         "splitRules": [serialize_split_rule(r) for r in rule_rows],
         "recentActivities": serialized_txns[:10],
-        "cashFlowSeries": _build_cash_flow_series(raw_txns),
+        "cashFlowSeries": _build_cash_flow_series(raw_txns, period=period),
+        "cashFlowPeriod": period,
         "notifications": [
             {
                 "id": n["id"],
@@ -136,13 +162,29 @@ def get_dashboard_summary(current_user: dict = Depends(get_current_user)):
     }
 
 
+@router.get("/summary")
+def get_dashboard_summary(
+    period: Literal["30d", "3m", "6m", "12m"] = Query("6m"),
+    current_user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        return _build_dashboard_summary(conn, current_user, period=period)
+
+
 @router.post("/partitions/setup")
 def complete_partition_setup(
     payload: PartitionSetupRequest,
     current_user: dict = Depends(get_current_user),
 ):
+    if parse_payday_day(payload.expected_payday) is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Expected payday must be between the 1st and 31st day of the month.",
+        )
+
     now_iso = utc_iso()
     user_id = current_user["id"]
+    estimated_next = compute_next_expected_date(payload.expected_payday.strip())
 
     payment_label = ""
     if payload.payment_method_type == "bank" and payload.payment_provider:
@@ -178,26 +220,35 @@ def complete_partition_setup(
                 payment_label,
                 payment_label,
                 payload.payment_last4,
-                f"Next: {payload.expected_payday.strip()}",
+                estimated_next,
                 now_iso,
                 user_id,
             ),
         )
 
-    return get_dashboard_summary(current_user)
+    return get_dashboard_summary(current_user=current_user)
 
 
 @router.post("/salary/deposit")
 def record_salary_deposit(
     payload: SalaryDepositRequest,
-    current_user: dict = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    current_user: dict = Depends(require_financial_eligibility),
 ):
     """Records an incoming salary deposit and executes active split rules in priority order."""
-    now_iso = utc_iso()
     user_id = current_user["id"]
     deposit_amount = float(payload.amount)
 
-    with db_session() as conn:
+    with db_session(immediate=True) as conn:
+        cached = get_idempotent_response(
+            conn,
+            user_id=user_id,
+            scope="salary_deposit",
+            idempotency_key=idempotency_key,
+        )
+        if cached is not None:
+            return cached
+
         salary_row = conn.execute(
             "SELECT * FROM salary_profiles WHERE user_id = ?",
             (user_id,),
@@ -206,121 +257,24 @@ def record_salary_deposit(
             payload.source
             or (salary_row["employer"] if salary_row and salary_row["employer"] else "Salary Deposit")
         )
-
-        ref_base = f"PAY-{int(datetime.now().timestamp())}"
-        conn.execute(
-            """
-            INSERT INTO transactions (
-                user_id, reference, destination, recipient_label, destination_type,
-                type, direction, category, status, amount, created_at
-            )
-            VALUES (?, ?, ?, ?, 'Salary Inflow', 'inflow', 'inflow', 'Salary', 'Success', ?, ?)
-            """,
-            (
-                user_id,
-                f"{ref_base}-00",
-                f"Transfer from {source_name}",
-                source_name,
-                deposit_amount,
-                now_iso,
-            ),
+        execution = execute_salary_split(
+            conn,
+            user_id=user_id,
+            amount=deposit_amount,
+            source_label=source_name,
+            is_test_payin=False,
         )
-
-        active_rules = conn.execute(
-            """
-            SELECT * FROM split_rules
-            WHERE user_id = ? AND status = 'active'
-            ORDER BY priority ASC, id ASC
-            """,
-            (user_id,),
-        ).fetchall()
-
-        remaining = deposit_amount
-        for idx, rule in enumerate(active_rules, start=1):
-            allocation = compute_rule_amount(rule, deposit_amount)
-            if allocation <= 0 or allocation > remaining:
-                continue
-
-            remaining -= allocation
-            ref = f"{ref_base}-{idx:02d}"
-
-            if rule["destination_type"] == "wallet" and rule["wallet_id"]:
-                wallet = conn.execute(
-                    "SELECT * FROM wallets WHERE id = ? AND user_id = ?",
-                    (rule["wallet_id"], user_id),
-                ).fetchone()
-                if wallet:
-                    conn.execute(
-                        """
-                        UPDATE wallets
-                        SET balance = balance + ?, total_allocated = total_allocated + ?, updated_at = ?
-                        WHERE id = ?
-                        """,
-                        (allocation, allocation, now_iso, wallet["id"]),
-                    )
-                    conn.execute(
-                        """
-                        INSERT INTO transactions (
-                            user_id, reference, destination, recipient_label, destination_type,
-                            type, direction, category, status, amount, wallet_id, created_at
-                        )
-                        VALUES (?, ?, ?, ?, 'Wallet', 'wallet', 'outflow', ?, 'Success', ?, ?, ?)
-                        """,
-                        (
-                            user_id,
-                            ref,
-                            f"{wallet['name']} Wallet",
-                            wallet["name"],
-                            wallet["category"],
-                            allocation,
-                            wallet["id"],
-                            now_iso,
-                        ),
-                    )
-            elif rule["destination_type"] == "beneficiary" and rule["beneficiary_id"]:
-                ben = conn.execute(
-                    "SELECT * FROM beneficiaries WHERE id = ? AND user_id = ?",
-                    (rule["beneficiary_id"], user_id),
-                ).fetchone()
-                if ben:
-                    conn.execute(
-                        """
-                        UPDATE beneficiaries
-                        SET total_allocated = total_allocated + ?, updated_at = ?
-                        WHERE id = ?
-                        """,
-                        (allocation, now_iso, ben["id"]),
-                    )
-                    conn.execute(
-                        """
-                        INSERT INTO transactions (
-                            user_id, reference, destination, recipient_label, destination_type,
-                            type, direction, category, status, amount, beneficiary_id, created_at
-                        )
-                        VALUES (?, ?, ?, ?, 'Beneficiary', 'beneficiary', 'outflow', ?, 'Success', ?, ?, ?)
-                        """,
-                        (
-                            user_id,
-                            ref,
-                            f"Transfer to {ben['name']}",
-                            ben["name"],
-                            ben["category"],
-                            allocation,
-                            ben["id"],
-                            now_iso,
-                        ),
-                    )
-
-        conn.execute(
-            """
-            UPDATE salary_profiles
-            SET salary_balance = salary_balance + ?, updated_at = ?
-            WHERE user_id = ?
-            """,
-            (remaining, now_iso, user_id),
+        summary = _build_dashboard_summary(conn, current_user)
+        summary["lastExecution"] = execution
+        save_idempotent_response(
+            conn,
+            user_id=user_id,
+            scope="salary_deposit",
+            idempotency_key=idempotency_key,
+            payload=summary,
+            resource_id=execution["id"],
         )
-
-    return get_dashboard_summary(current_user)
+    return summary
 
 
 @router.patch("/notifications/{notification_id}/read")

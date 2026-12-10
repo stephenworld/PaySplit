@@ -94,6 +94,16 @@ FRONTEND_URL = (
     .rstrip("/")
 )
 
+# Optional initial Super Admin seeding (auto-seeded only in dev unless configured via env)
+ADMIN_SEED_EMAIL = _clean_env(
+    "PAYSPLIT_ADMIN_EMAIL", "admin@paysplit.local" if is_dev_env() else ""
+).lower()
+ADMIN_SEED_PASSWORD = _clean_env(
+    "PAYSPLIT_ADMIN_PASSWORD", "AdminPass123!" if is_dev_env() else ""
+)
+ADMIN_SEED_FIRST_NAME = _clean_env("PAYSPLIT_ADMIN_FIRST_NAME", "Marcus") or "Marcus"
+ADMIN_SEED_LAST_NAME = _clean_env("PAYSPLIT_ADMIN_LAST_NAME", "Vance") or "Vance"
+
 
 def get_frontend_url() -> str:
     """Return a valid frontend URL, rejecting localhost/HTTP links outside dev."""

@@ -1,3 +1,4 @@
+from datetime import datetime
 import secrets
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
@@ -10,7 +11,6 @@ from ..helpers import (
     issue_otp,
     seed_new_user_records,
     serialize_user,
-    utc_iso,
     utc_now,
 )
 from ..schemas import (
@@ -27,6 +27,7 @@ from ..security import (
     hash_password,
     verify_password,
 )
+from ..services.email_service import dispatch_event_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -176,6 +177,14 @@ def verify_otp(payload: VerifyOtpRequest, response: Response):
             "UPDATE users SET is_verified = 1 WHERE id = ?",
             (user_row["id"],),
         )
+        if payload.purpose == "signup":
+            dispatch_event_email(
+                conn,
+                user_id=user_row["id"],
+                event_type="welcome",
+                event_key=f"welcome:{user_row['id']}",
+                is_mandatory=True,
+            )
         updated_user = conn.execute(
             "SELECT * FROM users WHERE id = ?",
             (user_row["id"],),
@@ -188,6 +197,9 @@ def verify_otp(payload: VerifyOtpRequest, response: Response):
         "tokenType": "bearer",
         "user": serialize_user(updated_user),
     }
+
+
+OTP_RESEND_COOLDOWN_SECONDS = 30
 
 
 @router.post("/resend-otp")
@@ -203,6 +215,25 @@ def resend_otp(payload: ResendOtpRequest):
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Account not found.",
             )
+        recent_otp = conn.execute(
+            """
+            SELECT created_at FROM otp_codes
+            WHERE email = ? AND purpose = ? AND used = 0
+            ORDER BY id DESC LIMIT 1
+            """,
+            (normalized_email, payload.purpose),
+        ).fetchone()
+        if recent_otp and recent_otp["created_at"]:
+            try:
+                elapsed = (utc_now() - datetime.fromisoformat(recent_otp["created_at"])).total_seconds()
+                if 0 <= elapsed < OTP_RESEND_COOLDOWN_SECONDS:
+                    wait_seconds = max(1, int(OTP_RESEND_COOLDOWN_SECONDS - elapsed))
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail=f"Please wait {wait_seconds}s before requesting another verification code.",
+                    )
+            except ValueError:
+                pass
         otp_code = issue_otp(conn, normalized_email, payload.purpose)
         recipient_name = user_row["first_name"] or ""
 
@@ -238,6 +269,18 @@ def login(payload: LoginRequest, response: Response):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Please verify your email address before signing in.",
+        )
+
+    account_status = user_row["account_status"] or "active"
+    if account_status != "active":
+        detail = (
+            "This account has been closed."
+            if account_status == "closed"
+            else "Your account is currently suspended. Contact support."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=detail,
         )
 
     token = create_access_token(user_row["id"], user_row["email"])

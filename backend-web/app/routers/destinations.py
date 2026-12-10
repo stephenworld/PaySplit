@@ -1,5 +1,5 @@
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 
 from ..database import db_session
 from ..helpers import (
@@ -16,7 +16,12 @@ from ..schemas import (
     WalletMoveRequest,
     WalletUpdateRequest,
 )
-from ..security import get_current_user
+from ..security import get_current_user, require_financial_eligibility
+from ..services.ledger_service import (
+    get_idempotent_response,
+    record_balanced_journal,
+    save_idempotent_response,
+)
 
 router = APIRouter(tags=["destinations"])
 
@@ -92,13 +97,14 @@ def create_wallet(
     with db_session() as conn:
         cursor = conn.execute(
             """
-            INSERT INTO wallets (user_id, name, category, target_amount, accent, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO wallets (user_id, name, category, description, target_amount, accent, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 current_user["id"],
                 payload.name.strip(),
                 payload.category.strip(),
+                payload.description.strip(),
                 target,
                 payload.accent,
                 now_iso,
@@ -133,6 +139,11 @@ def update_wallet(
 
         next_name = payload.name.strip() if payload.name is not None else existing["name"]
         next_cat = payload.category.strip() if payload.category is not None else existing["category"]
+        next_desc = (
+            payload.description.strip()
+            if payload.description is not None
+            else (existing["description"] if "description" in existing.keys() else "")
+        )
         next_accent = payload.accent if payload.accent is not None else existing["accent"]
         if payload.no_target:
             next_target = 0.0
@@ -144,10 +155,10 @@ def update_wallet(
         conn.execute(
             """
             UPDATE wallets
-            SET name = ?, category = ?, target_amount = ?, accent = ?, updated_at = ?
+            SET name = ?, category = ?, description = ?, target_amount = ?, accent = ?, updated_at = ?
             WHERE id = ? AND user_id = ?
             """,
-            (next_name, next_cat, next_target, next_accent, now_iso, wallet_id, current_user["id"]),
+            (next_name, next_cat, next_desc, next_target, next_accent, now_iso, wallet_id, current_user["id"]),
         )
         conn.execute(
             """
@@ -185,6 +196,15 @@ def delete_wallet(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Move remaining funds out of the wallet before deleting it.",
             )
+        pending_txn = conn.execute(
+            "SELECT 1 FROM transactions WHERE wallet_id = ? AND status = 'Pending' LIMIT 1",
+            (wallet_id,),
+        ).fetchone()
+        if pending_txn:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Cannot delete a wallet while it has pending transactions.",
+            )
         conn.execute("DELETE FROM wallets WHERE id = ?", (wallet_id,))
     return {"deleted": True}
 
@@ -193,15 +213,26 @@ def delete_wallet(
 def move_wallet_funds(
     wallet_id: int,
     payload: WalletMoveRequest,
-    current_user: dict = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    current_user: dict = Depends(require_financial_eligibility),
 ):
     now_iso = utc_iso()
-    amount = float(payload.amount)
+    amount = round(float(payload.amount), 2)
+    user_id = current_user["id"]
 
-    with db_session() as conn:
+    with db_session(immediate=True) as conn:
+        cached = get_idempotent_response(
+            conn,
+            user_id=user_id,
+            scope=f"wallet_move:{wallet_id}",
+            idempotency_key=idempotency_key,
+        )
+        if cached is not None:
+            return cached
+
         wallet = conn.execute(
             "SELECT * FROM wallets WHERE id = ? AND user_id = ?",
-            (wallet_id, current_user["id"]),
+            (wallet_id, user_id),
         ).fetchone()
         if not wallet:
             raise HTTPException(
@@ -211,7 +242,7 @@ def move_wallet_funds(
 
         salary_row = conn.execute(
             "SELECT salary_balance FROM salary_profiles WHERE user_id = ?",
-            (current_user["id"],),
+            (user_id,),
         ).fetchone()
         salary_balance = float(salary_row["salary_balance"]) if salary_row else 0.0
 
@@ -231,7 +262,7 @@ def move_wallet_funds(
             )
             conn.execute(
                 "UPDATE salary_profiles SET salary_balance = salary_balance + ?, updated_at = ? WHERE user_id = ?",
-                (amount, now_iso, current_user["id"]),
+                (amount, now_iso, user_id),
             )
             txn_dest = "Moved to Main Salary"
             txn_dir = "inflow"
@@ -251,12 +282,14 @@ def move_wallet_funds(
             )
             conn.execute(
                 "UPDATE salary_profiles SET salary_balance = salary_balance - ?, updated_at = ? WHERE user_id = ?",
-                (amount, now_iso, current_user["id"]),
+                (amount, now_iso, user_id),
             )
             txn_dest = f"{wallet['name']} Wallet"
             txn_dir = "outflow"
 
-        reference = f"PAY-{int(datetime.now().timestamp())}"
+        import secrets
+
+        reference = f"PAY-{int(datetime.now().timestamp())}-{secrets.token_hex(2).upper()}"
         cursor = conn.execute(
             """
             INSERT INTO transactions (
@@ -266,7 +299,7 @@ def move_wallet_funds(
             VALUES (?, ?, ?, ?, 'Wallet', 'wallet', ?, ?, 'Success', ?, ?, ?)
             """,
             (
-                current_user["id"],
+                user_id,
                 reference,
                 txn_dest,
                 wallet["name"],
@@ -277,19 +310,47 @@ def move_wallet_funds(
                 now_iso,
             ),
         )
+        txn_id = cursor.lastrowid
+        record_balanced_journal(
+            conn,
+            journal_ref=reference,
+            user_id=user_id,
+            transaction_id=txn_id,
+            debit_account_type="wallet" if payload.direction == "to_salary" else "salary_account",
+            debit_account_id=wallet_id if payload.direction == "to_salary" else user_id,
+            credit_account_type="salary_account" if payload.direction == "to_salary" else "wallet",
+            credit_account_id=user_id if payload.direction == "to_salary" else wallet_id,
+            amount=amount,
+            description=(
+                f"Internal move from wallet {wallet['name']} to salary account"
+                if payload.direction == "to_salary"
+                else f"Internal top-up from salary account to wallet {wallet['name']}"
+            ),
+            created_at=now_iso,
+        )
         updated_wallet = conn.execute(
             "SELECT * FROM wallets WHERE id = ?",
             (wallet_id,),
         ).fetchone()
         created_txn = conn.execute(
             "SELECT * FROM transactions WHERE id = ?",
-            (cursor.lastrowid,),
+            (txn_id,),
         ).fetchone()
 
-    return {
-        "wallet": serialize_wallet(updated_wallet),
-        "transaction": serialize_transaction(created_txn),
-    }
+        result_payload = {
+            "wallet": serialize_wallet(updated_wallet),
+            "transaction": serialize_transaction(created_txn),
+        }
+        save_idempotent_response(
+            conn,
+            user_id=user_id,
+            scope=f"wallet_move:{wallet_id}",
+            idempotency_key=idempotency_key,
+            payload=result_payload,
+            resource_id=txn_id,
+        )
+
+    return result_payload
 
 
 @router.get("/beneficiaries")
@@ -380,11 +441,41 @@ def update_beneficiary(
                 detail="Beneficiary not found.",
             )
 
-        next_name = payload.name.strip() if payload.name is not None else existing["name"]
         next_bank = payload.bank_name.strip() if payload.bank_name is not None else existing["bank_name"]
         next_acct = payload.account_number.strip() if payload.account_number is not None else existing["account_number"]
         next_cat = payload.category.strip() if payload.category is not None else existing["category"]
         next_narr = payload.narration.strip() if payload.narration is not None else existing["narration"]
+
+        bank_or_acct_changed = (
+            next_bank.lower() != existing["bank_name"].lower()
+            or next_acct != existing["account_number"]
+        )
+        if bank_or_acct_changed:
+            match = conn.execute(
+                """
+                SELECT account_name FROM bank_accounts_directory
+                WHERE LOWER(bank_name) = LOWER(?) AND account_number = ?
+                """,
+                (next_bank, next_acct),
+            ).fetchone()
+            if not match:
+                user_match = conn.execute(
+                    """
+                    SELECT first_name, last_name FROM users
+                    WHERE account_number = ? AND LOWER(bank_name) = LOWER(?)
+                    """,
+                    (next_acct, next_bank),
+                ).fetchone()
+                if not user_match:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Updated bank or account number could not be verified.",
+                    )
+                next_name = f"{user_match['first_name']} {user_match['last_name']}".strip()
+            else:
+                next_name = match["account_name"]
+        else:
+            next_name = payload.name.strip() if payload.name is not None else existing["name"]
 
         conn.execute(
             """

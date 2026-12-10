@@ -1,3 +1,4 @@
+import calendar
 from datetime import datetime, timedelta, timezone
 import secrets
 import sqlite3
@@ -63,11 +64,46 @@ def mask_account_number(account_number: str) -> str:
     return f"*****{account_number[-4:]}"
 
 
+PHONE_RULES_BY_DIAL_CODE = {
+    "+234": (10, 11, "Nigeria"),
+    "+1": (10, 10, "United States"),
+    "+44": (10, 11, "United Kingdom"),
+    "+233": (9, 10, "Ghana"),
+    "+254": (9, 10, "Kenya"),
+}
+
+
+def validate_phone_for_dial_code(dial_code: str, phone: str) -> str | None:
+    digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    clean_code = (dial_code or "").strip()
+    if clean_code in PHONE_RULES_BY_DIAL_CODE:
+        min_len, max_len, label = PHONE_RULES_BY_DIAL_CODE[clean_code]
+        if len(digits) < min_len or len(digits) > max_len:
+            range_str = f"{min_len}" if min_len == max_len else f"{min_len}–{max_len}"
+            return f"Enter a valid {label} phone number ({range_str} digits)."
+        return None
+    if len(digits) < 7 or len(digits) > 15:
+        return "Please provide a valid mobile phone number (7–15 digits)."
+    return None
+
+
 def serialize_user(row: sqlite3.Row | dict) -> dict:
     data = dict(row)
     first = data["first_name"]
     last = data["last_name"]
     initials = f"{(first[:1] or 'P').upper()}{(last[:1] or 'S').upper()}"
+    onboarding_completed = bool(data["onboarding_completed"])
+    raw_kyc = data.get("kyc_status") or ("approved" if onboarding_completed else "not_started")
+    if onboarding_completed and raw_kyc == "not_started":
+        raw_kyc = "approved"
+    if onboarding_completed or raw_kyc in ("approved", "pending_review"):
+        kyc_step = 2
+    elif raw_kyc == "in_progress":
+        kyc_step = 2 if data.get("kyc_id_last4") else 1
+    elif (data.get("phone") or "").strip():
+        kyc_step = 1
+    else:
+        kyc_step = 0
     return {
         "id": data["id"],
         "firstName": first,
@@ -76,6 +112,12 @@ def serialize_user(row: sqlite3.Row | dict) -> dict:
         "phone": data["phone"],
         "dialCode": data["dial_code"],
         "isVerified": bool(data["is_verified"]),
+        "role": data.get("role") or "user",
+        "accountStatus": data.get("account_status") or "active",
+        "kycStatus": raw_kyc,
+        "kycStep": kyc_step,
+        "kycIdLast4": data.get("kyc_id_last4") or "",
+        "kycLegalName": data.get("kyc_legal_name") or "",
         "accountId": data["account_id"],
         "tier": data["tier"],
         "memberSince": data["member_since"],
@@ -86,7 +128,7 @@ def serialize_user(row: sqlite3.Row | dict) -> dict:
         "avatarInitials": initials,
         "hasPassword": bool(data.get("has_password", 0)),
         "passwordLastUpdated": data["password_updated_at"],
-        "onboardingCompleted": bool(data["onboarding_completed"]),
+        "onboardingCompleted": onboarding_completed,
         "country": data["country"],
         "kycRegion": data["kyc_region"],
         "kycMethod": data["kyc_method"],
@@ -102,6 +144,7 @@ def serialize_wallet(row: sqlite3.Row | dict) -> dict:
         "id": data["id"],
         "name": data["name"],
         "category": data["category"],
+        "description": data.get("description") or "",
         "balance": balance,
         "totalAllocated": float(data["total_allocated"]),
         "totalMovedBack": float(data["total_moved_back"]),
@@ -162,6 +205,12 @@ def serialize_transaction(row: sqlite3.Row | dict) -> dict:
         "amount": float(data["amount"]),
         "walletId": data["wallet_id"],
         "beneficiaryId": data["beneficiary_id"],
+        "executionId": data.get("execution_id"),
+        "isTest": bool(data.get("is_test", 0)),
+        "providerRef": data.get("provider_ref") or "",
+        "failureReason": data.get("failure_reason") or "",
+        "retryCount": int(data.get("retry_count") or 0),
+        "lastRetryAt": data.get("last_retry_at"),
         "date": format_display_timestamp(data["created_at"]),
         "timestamp": format_long_timestamp(data["created_at"]),
         "createdAt": data["created_at"],
@@ -302,6 +351,37 @@ def compute_rule_amount(rule: dict | sqlite3.Row, monthly_salary: float) -> floa
     if rule["method"] == "percentage":
         return round((monthly_salary * val) / 100.0, 2)
     return val
+
+
+def parse_payday_day(expected_payday: str) -> int | None:
+    digits = "".join(ch for ch in (expected_payday or "") if ch.isdigit())
+    if not digits:
+        return None
+    day = int(digits)
+    if day < 1 or day > 31:
+        return None
+    return day
+
+
+def compute_next_expected_date(expected_payday: str, now: datetime | None = None) -> str:
+    """Compute the next estimated salary/split date, clamping to shorter month lengths."""
+    day = parse_payday_day(expected_payday)
+    if day is None:
+        return expected_payday or "-"
+    ref = now or utc_now()
+    last_day_this_month = calendar.monthrange(ref.year, ref.month)[1]
+    candidate_day = min(day, last_day_this_month)
+    candidate = ref.replace(day=candidate_day)
+    if candidate.date() < ref.date():
+        next_month = 1 if ref.month == 12 else ref.month + 1
+        next_year = ref.year + 1 if ref.month == 12 else ref.year
+        last_day_next_month = calendar.monthrange(next_year, next_month)[1]
+        candidate = ref.replace(
+            year=next_year,
+            month=next_month,
+            day=min(day, last_day_next_month),
+        )
+    return candidate.strftime("%b %d, %Y")
 
 
 def generate_account_number(conn: sqlite3.Connection) -> str:
