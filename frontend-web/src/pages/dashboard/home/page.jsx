@@ -12,7 +12,6 @@ import DashboardHero from "../../../components/dashboard/DashboardHero";
 import TransactionDetailsDrawer from "../../../components/dashboard/transactions/TransactionDetailsDrawer";
 import { transactionsService } from "../../../services/transactionsService";
 import {
-  DATE_RANGE_OPTIONS,
   computeSplitSummary,
   formatNaira,
 } from "../dashboardData";
@@ -29,6 +28,8 @@ export default function DashboardHome() {
     banks,
     searchQuery,
     setSearchQuery,
+    cashFlowPeriod,
+    changeCashFlowPeriod,
     addWallet,
     saveBeneficiary,
     saveSplitRule,
@@ -37,7 +38,6 @@ export default function DashboardHome() {
   } = useOutletContext();
 
   const [hideBalance, setHideBalance] = useState(false);
-  const [dateRange, setDateRange] = useState(DATE_RANGE_OPTIONS[0]);
   const [activityTab, setActivityTab] = useState("all");
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [partitionWizardOpen, setPartitionWizardOpen] = useState(false);
@@ -70,6 +70,10 @@ export default function DashboardHome() {
     cashFlowSeries,
     notifications,
   } = dashboardState;
+
+  const isKycApproved = Boolean(
+    user?.kycStatus === "approved" || user?.onboardingCompleted,
+  );
 
   const splitSummary = useMemo(
     () => computeSplitSummary(splitRules, salaryIncome.monthlySalary),
@@ -295,6 +299,12 @@ export default function DashboardHome() {
                 </p>
                 <button
                   type="button"
+                  disabled={!isKycApproved}
+                  title={
+                    isKycApproved
+                      ? "Record salary deposit"
+                      : "Complete KYC to unlock salary deposits"
+                  }
                   onClick={() => {
                     setDepositAmount(
                       salaryIncome.monthlySalary > 0
@@ -303,9 +313,9 @@ export default function DashboardHome() {
                     );
                     setDepositModalOpen(true);
                   }}
-                  className="inline-flex min-h-8 items-center text-xs font-medium text-[#33A7F5] cursor-pointer"
+                  className="inline-flex min-h-8 items-center text-xs font-medium text-[#33A7F5] disabled:text-[#98A2B3] disabled:cursor-not-allowed cursor-pointer"
                 >
-                  + Deposit
+                  {isKycApproved ? "+ Deposit" : "KYC Required"}
                 </button>
               </div>
               <div className="mt-2 flex items-center gap-2.5">
@@ -477,6 +487,12 @@ export default function DashboardHome() {
               </p>
               <button
                 type="button"
+                disabled={!isKycApproved}
+                title={
+                  isKycApproved
+                    ? "Record salary deposit"
+                    : "Complete KYC verification to unlock deposits"
+                }
                 onClick={() => {
                   setDepositAmount(
                     salaryIncome.monthlySalary > 0
@@ -485,9 +501,9 @@ export default function DashboardHome() {
                   );
                   setDepositModalOpen(true);
                 }}
-                className="text-xs font-medium text-[#33A7F5] hover:underline cursor-pointer"
+                className="text-xs font-medium text-[#33A7F5] hover:underline disabled:text-[#98A2B3] disabled:no-underline disabled:cursor-not-allowed cursor-pointer"
               >
-                + Record Deposit
+                {isKycApproved ? "+ Record Deposit" : "KYC Required"}
               </button>
             </div>
             <div className="flex items-center gap-2.5">
@@ -521,6 +537,14 @@ export default function DashboardHome() {
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
+              {isKycApproved && salaryBalance > 0 && splitSummary.activeRules.length > 0 && (
+                <Link
+                  to="/dashboard/split-rules"
+                  className="inline-flex items-center rounded-lg bg-[#EFF8FF] px-2.5 py-1 font-medium text-[#33A7F5] hover:bg-[#D1E9FF]"
+                >
+                  Run Split Now &rarr;
+                </Link>
+              )}
               {linkedPaymentMethod?.label ? (
                 <>
                   <span className="text-[#667085]">
@@ -648,8 +672,8 @@ export default function DashboardHome() {
                   ? salaryIncome.monthlySalary
                   : totalInWallets
               }
-              dateRange={dateRange}
-              onDateRangeChange={setDateRange}
+              dateRange={cashFlowPeriod}
+              onDateRangeChange={changeCashFlowPeriod}
               series={cashFlowSeries}
             />
           </div>
@@ -1040,6 +1064,14 @@ export default function DashboardHome() {
       <TransactionDetailsDrawer
         transaction={selectedTxn}
         onClose={() => setSelectedTxn(null)}
+        onExportReceipt={async (txn) => {
+          try {
+            await transactionsService.downloadReceipt(txn);
+            showNotice(`Downloaded PDF receipt ${txn.reference}.`);
+          } catch (err) {
+            showNotice(err?.message || "Unable to download receipt.");
+          }
+        }}
       />
     </div>
   );

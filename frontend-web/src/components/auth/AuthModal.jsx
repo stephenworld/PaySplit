@@ -25,7 +25,6 @@ import {
  * @typedef {object} AuthModalProps
  * @property {boolean} [isOpen=true]
  * @property {AuthMode} [initialMode="login"]
- * @property {AuthMode} [initialStep] Deprecated alias for `initialMode`
  * @property {AuthMode} [mode] Controlled active mode
  * @property {(mode: AuthMode) => void} [onModeChange]
  * @property {() => void} [onClose]
@@ -55,15 +54,21 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const EMPTY_OTP = () => Array.from({ length: OTP_LENGTH }, () => "");
 
-function isValidEmail(value) {
-  return EMAIL_REGEX.test(value.trim());
+const PASSWORD_RULES = [
+  { id: "len", label: "8+ characters", test: (v) => v.length >= 8 },
+  { id: "case", label: "Upper & lowercase", test: (v) => /[A-Z]/.test(v) && /[a-z]/.test(v) },
+  { id: "num", label: "Number", test: (v) => /\d/.test(v) },
+];
+
+function getPasswordValidationError(value) {
+  if (!PASSWORD_RULES.every((rule) => rule.test(value))) {
+    return "Password must be at least 8 characters with uppercase, lowercase, and a number.";
+  }
+  return "";
 }
 
-function isValidEmailOrPhone(value) {
-  const trimmed = value.trim();
-  if (isValidEmail(trimmed)) return true;
-  const digits = trimmed.replace(/\D/g, "");
-  return digits.length >= 7;
+function isValidEmail(value) {
+  return EMAIL_REGEX.test(value.trim());
 }
 
 function getErrorMessage(err, fallback) {
@@ -82,8 +87,7 @@ function getErrorMessage(err, fallback) {
  */
 export default function AuthModal({
   isOpen = true,
-  initialMode,
-  initialStep,
+  initialMode = "login",
   mode: controlledMode,
   onModeChange,
   onClose,
@@ -106,8 +110,7 @@ export default function AuthModal({
   closeOnBackdropClick = true,
   closeOnEscape = true,
 }) {
-  const startingMode = initialMode ?? initialStep ?? "login";
-  const [internalMode, setInternalMode] = useState(startingMode);
+  const [internalMode, setInternalMode] = useState(initialMode);
   const [previousMode, setPreviousMode] = useState("signup");
 
   const activeMode = controlledMode ?? internalMode;
@@ -118,6 +121,7 @@ export default function AuthModal({
     lastName: "",
     email: "",
     password: "",
+    confirmPassword: "",
     resetCode: "",
     newPassword: "",
     remember: false,
@@ -265,11 +269,17 @@ export default function AuthModal({
     if (!formData.lastName.trim()) {
       errors.lastName = "Last name is required.";
     }
-    if (!isValidEmailOrPhone(formData.email)) {
-      errors.email = "Enter a valid email address or phone number.";
+    if (!isValidEmail(formData.email)) {
+      errors.email = "Please enter a valid email address.";
     }
-    if (formData.password.length < 8) {
-      errors.password = "Password must be at least 8 characters.";
+    const passwordErr = getPasswordValidationError(formData.password);
+    if (passwordErr) {
+      errors.password = passwordErr;
+    }
+    if (!formData.confirmPassword) {
+      errors.confirmPassword = "Please confirm your password.";
+    } else if (formData.confirmPassword !== formData.password) {
+      errors.confirmPassword = "Passwords do not match.";
     }
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
@@ -340,8 +350,9 @@ export default function AuthModal({
     if (formData.resetCode.trim().length !== OTP_LENGTH) {
       errors.resetCode = `Enter the ${OTP_LENGTH}-digit reset code.`;
     }
-    if (formData.newPassword.length < 8) {
-      errors.newPassword = "New password must be at least 8 characters.";
+    const newPasswordErr = getPasswordValidationError(formData.newPassword);
+    if (newPasswordErr) {
+      errors.newPassword = newPasswordErr;
     }
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
@@ -568,26 +579,58 @@ export default function AuthModal({
 
             <AuthField
               id="auth-signup-email"
-              label="Email or phone number"
+              label="Email address"
               name="email"
-              type="text"
+              type="email"
               autoComplete="email"
               value={formData.email}
               onChange={handleFieldChange}
-              placeholder="Enter your email/phone number"
+              placeholder="Enter your email address"
               error={fieldErrors.email}
               disabled={busy}
             />
 
+            <div>
+              <PasswordField
+                id="auth-signup-password"
+                label="Password"
+                name="password"
+                autoComplete="new-password"
+                placeholder="Create a strong password"
+                value={formData.password}
+                onChange={handleFieldChange}
+                error={fieldErrors.password}
+                disabled={busy}
+              />
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {PASSWORD_RULES.map((rule) => {
+                  const passed = rule.test(formData.password);
+                  return (
+                    <span
+                      key={rule.id}
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${
+                        passed
+                          ? "bg-[#ECFDF3] text-[#027A48]"
+                          : "bg-[#F2F4F7] text-[#667085]"
+                      }`}
+                    >
+                      <span aria-hidden="true">{passed ? "✓" : "•"}</span>
+                      <span>{rule.label}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
             <PasswordField
-              id="auth-signup-password"
-              label="Password"
-              name="password"
+              id="auth-signup-confirm-password"
+              label="Confirm password"
+              name="confirmPassword"
               autoComplete="new-password"
-              placeholder="At least 8 characters"
-              value={formData.password}
+              placeholder="Re-enter your password"
+              value={formData.confirmPassword}
               onChange={handleFieldChange}
-              error={fieldErrors.password}
+              error={fieldErrors.confirmPassword}
               disabled={busy}
             />
 

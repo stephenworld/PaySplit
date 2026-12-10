@@ -72,8 +72,8 @@ export function CashFlowCard({
             className="rounded-xl border border-[#EAECF0] bg-white px-3 py-1.5 text-xs font-medium text-[#344054] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
           >
             {DATE_RANGE_OPTIONS.map((option) => (
-              <option key={option} value={option}>
-                {option}
+              <option key={option.id} value={option.id}>
+                {option.label}
               </option>
             ))}
           </select>

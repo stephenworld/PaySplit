@@ -1,0 +1,96 @@
+import { apiRequest, createIdempotencyKey } from "../lib/apiClient";
+
+export const adminService = {
+  login: ({ email, password, remember = false }) =>
+    apiRequest("/api/admin/auth/login", {
+      method: "POST",
+      body: { email, password, remember },
+      skipAuthRedirect: true,
+    }),
+
+  getOverview: () => apiRequest("/api/admin/overview"),
+
+  listUsers: ({ search = "", status = "all", page = 1, limit = 10 } = {}) =>
+    apiRequest("/api/admin/users", {
+      query: { search, status, page, limit },
+    }),
+
+  getUserDetail: (userId) => apiRequest(`/api/admin/users/${userId}`),
+
+  updateUserStatus: (userId, payload) =>
+    apiRequest(`/api/admin/users/${userId}/status`, {
+      method: "PATCH",
+      body: payload,
+    }),
+
+  paySalary: (userId, { amount, source, idempotencyKey }) =>
+    apiRequest(`/api/admin/users/${userId}/pay-salary`, {
+      method: "POST",
+      headers: {
+        "Idempotency-Key": idempotencyKey || createIdempotencyKey(),
+      },
+      body: { amount, ...(source ? { source } : {}) },
+    }),
+
+  listTransactions: ({
+    search = "",
+    status = "all",
+    type = "all",
+    dateFrom = "",
+    dateTo = "",
+    page = 1,
+    limit = 15,
+  } = {}) =>
+    apiRequest("/api/admin/transactions", {
+      query: {
+        search,
+        status,
+        type,
+        date_from: dateFrom,
+        date_to: dateTo,
+        page,
+        limit,
+      },
+    }),
+
+  getSplitExecution: (executionId) =>
+    apiRequest(`/api/admin/splits/${executionId}`),
+
+  retryTransaction: (transactionId) =>
+    apiRequest(`/api/admin/transactions/${transactionId}/retry`, {
+      method: "POST",
+    }),
+
+  listDestinations: ({ kind = "beneficiaries", search = "", page = 1, limit = 15 } = {}) =>
+    apiRequest("/api/admin/destinations", {
+      query: { kind, search, page, limit },
+    }),
+
+  updateBeneficiaryStatus: (beneficiaryId, status) =>
+    apiRequest(`/api/admin/destinations/beneficiaries/${beneficiaryId}`, {
+      method: "PATCH",
+      body: { status },
+    }),
+
+  listAuditLogs: ({ page = 1, limit = 20 } = {}) =>
+    apiRequest("/api/admin/audit-logs", {
+      query: { page, limit },
+    }),
+
+  getSettings: () => apiRequest("/api/admin/settings"),
+
+  updateSettings: (payload) =>
+    apiRequest("/api/admin/settings", {
+      method: "PATCH",
+      body: payload,
+    }),
+
+  changePassword: ({ currentPassword, newPassword }) =>
+    apiRequest("/api/admin/settings/password", {
+      method: "POST",
+      body: {
+        current_password: currentPassword,
+        new_password: newPassword,
+      },
+    }),
+};

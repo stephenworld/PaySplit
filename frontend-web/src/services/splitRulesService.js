@@ -1,7 +1,18 @@
-import { apiRequest } from "../lib/apiClient";
+import { apiRequest, createIdempotencyKey } from "../lib/apiClient";
 
 export const splitRulesService = {
   list: () => apiRequest("/api/split-rules"),
+
+  listExecutions: (limit = 20) =>
+    apiRequest("/api/split-rules/executions", { query: { limit } }),
+
+  runNow: ({ idempotencyKey } = {}) =>
+    apiRequest("/api/split-rules/run-now", {
+      method: "POST",
+      headers: {
+        "Idempotency-Key": idempotencyKey || createIdempotencyKey(),
+      },
+    }),
 
   create: ({ name, priority, destinationType, walletId, beneficiaryId, method, value }) =>
     apiRequest("/api/split-rules", {

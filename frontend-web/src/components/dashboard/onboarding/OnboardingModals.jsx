@@ -11,7 +11,6 @@ const EMPTY_OTP = () => Array.from({ length: OTP_LENGTH }, () => "");
 export function VerifyIdentityOtpModal({
   isOpen,
   methodLabel = "BVN",
-  maskedPhone = "",
   verificationTarget = "",
   onClose,
   onVerifyCode,
@@ -92,7 +91,7 @@ export function VerifyIdentityOtpModal({
         <p className="mt-1 text-xs sm:text-sm text-[#667085]">
           We&apos;ve sent a code to{" "}
           <span className="font-medium text-[#344054]">
-            {verificationTarget || maskedPhone || "your registered email"}
+            {verificationTarget || "your registered email"}
           </span>
         </p>
       </div>
@@ -142,6 +141,7 @@ export function VerifyIdentityOtpModal({
 export function IdentityApprovedModal({
   isOpen,
   methodLabel = "BVN",
+  isPendingReview = false,
   onContinue,
   onClose,
 }) {
@@ -150,7 +150,7 @@ export function IdentityApprovedModal({
       isOpen={isOpen}
       onClose={onClose}
       showCloseButton={false}
-      ariaLabel="Identity Approved"
+      ariaLabel={isPendingReview ? "Submitted for Review" : "Identity Approved"}
       className="max-w-[390px] p-6 pt-8 sm:p-8 sm:pt-10"
     >
       <div className="relative text-center">
@@ -178,11 +178,12 @@ export function IdentityApprovedModal({
         </div>
 
         <h2 className="relative text-xl font-semibold text-[#101828]">
-          Identity Approved
+          {isPendingReview ? "Submitted for Review" : "Identity Approved"}
         </h2>
         <p className="relative mx-auto mt-2 max-w-[280px] text-xs sm:text-sm leading-relaxed text-[#667085]">
-          Your {methodLabel} and liveness check have been authenticated by the
-          provider.
+          {isPendingReview
+            ? `Your ${methodLabel} details and liveness check have been received and are pending compliance review.`
+            : `Your ${methodLabel} and liveness check have been authenticated by the provider.`}
         </p>
 
         <button
@@ -190,7 +191,7 @@ export function IdentityApprovedModal({
           onClick={onContinue}
           className="relative mt-6 w-full rounded-xl bg-[#33A7F5] py-3 text-sm font-medium text-white transition hover:bg-[#2696e3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] focus-visible:ring-offset-2 cursor-pointer"
         >
-          Continue to Setup Checklist
+          {isPendingReview ? "Return to Dashboard" : "Continue to Setup Checklist"}
         </button>
       </div>
     </Modal>

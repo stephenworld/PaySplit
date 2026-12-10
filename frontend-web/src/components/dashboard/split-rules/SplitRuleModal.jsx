@@ -19,10 +19,23 @@ export default function SplitRuleModal({
   walletOptions = [],
   beneficiaryOptions = [],
   monthlySalary = 0,
+  kycApproved = true,
+  onSelectExistingRule,
   onClose,
   onSave,
 }) {
   const isEditing = Boolean(initialRule?.id);
+
+  const ruleByWalletId = new Map(
+    existingRules
+      .filter((r) => r.destinationType === "wallet" && r.walletId)
+      .map((r) => [String(r.walletId), r]),
+  );
+  const ruleByBeneficiaryId = new Map(
+    existingRules
+      .filter((r) => r.destinationType === "beneficiary" && r.beneficiaryId)
+      .map((r) => [String(r.beneficiaryId), r]),
+  );
 
   const [name, setName] = useState(initialRule?.name ?? "");
   const [priority, setPriority] = useState(initialRule?.priority ?? 10);
@@ -31,11 +44,23 @@ export default function SplitRuleModal({
   );
   const [selectedWalletId, setSelectedWalletId] = useState(() => {
     if (initialRule?.walletId) return String(initialRule.walletId);
-    return walletOptions[0]?.id ? String(walletOptions[0].id) : "";
+    const available = walletOptions.find((w) => !ruleByWalletId.has(String(w.id)));
+    return available?.id
+      ? String(available.id)
+      : walletOptions[0]?.id
+        ? String(walletOptions[0].id)
+        : "";
   });
   const [selectedBeneficiaryId, setSelectedBeneficiaryId] = useState(() => {
     if (initialRule?.beneficiaryId) return String(initialRule.beneficiaryId);
-    return beneficiaryOptions[0]?.id ? String(beneficiaryOptions[0].id) : "";
+    const available = beneficiaryOptions.find(
+      (b) => !ruleByBeneficiaryId.has(String(b.id)),
+    );
+    return available?.id
+      ? String(available.id)
+      : beneficiaryOptions[0]?.id
+        ? String(beneficiaryOptions[0].id)
+        : "";
   });
   const [method, setMethod] = useState(initialRule?.method ?? "fixed");
   const [value, setValue] = useState(
@@ -43,6 +68,7 @@ export default function SplitRuleModal({
       ? String(initialRule.value)
       : "",
   );
+  const [reviewing, setReviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -61,7 +87,24 @@ export default function SplitRuleModal({
       ? walletOptions.length > 0
       : beneficiaryOptions.length > 0;
 
-  const handleSubmit = async (event) => {
+  const conflictingRule =
+    destinationType === "wallet"
+      ? ruleByWalletId.get(selectedWalletId)
+      : ruleByBeneficiaryId.get(selectedBeneficiaryId);
+  const duplicateTargetRule =
+    conflictingRule && conflictingRule.id !== initialRule?.id
+      ? conflictingRule
+      : null;
+
+  const selectedTargetLabel =
+    destinationType === "wallet"
+      ? walletOptions.find((w) => String(w.id) === selectedWalletId)?.name || "Selected Wallet"
+      : (() => {
+          const ben = beneficiaryOptions.find((b) => String(b.id) === selectedBeneficiaryId);
+          return ben ? `${ben.name} (${ben.bankName})` : "Selected Beneficiary";
+        })();
+
+  const validateAndContinueToReview = (event) => {
     event.preventDefault();
     if (!name.trim()) {
       setError("Rule name is required.");
@@ -74,6 +117,12 @@ export default function SplitRuleModal({
     }
     if (destinationType === "beneficiary" && !selectedBeneficiaryId) {
       setError("Please add or select a beneficiary first.");
+      return;
+    }
+    if (duplicateTargetRule) {
+      setError(
+        `Each destination can have only one split rule. Reconfigure "${duplicateTargetRule.name}" instead.`,
+      );
       return;
     }
 
@@ -100,6 +149,12 @@ export default function SplitRuleModal({
       return;
     }
 
+    setError("");
+    setReviewing(true);
+  };
+
+  const handleConfirmSave = async () => {
+    const numericValue = Number(value);
     setSubmitting(true);
     setError("");
     try {
@@ -115,10 +170,12 @@ export default function SplitRuleModal({
             : null,
         method,
         value: numericValue,
+        status: kycApproved ? "active" : "draft",
       });
       onClose?.();
     } catch (err) {
       setError(err?.message || "Unable to save split rule.");
+      setReviewing(false);
     } finally {
       setSubmitting(false);
     }
@@ -138,16 +195,98 @@ export default function SplitRuleModal({
 
       <div className="relative text-center">
         <h2 className="text-xl font-semibold text-[#101828]">
-          {isEditing ? "Edit Split Rule" : "Create Split Rule"}
+          {reviewing
+            ? "Review Split Rule"
+            : isEditing
+              ? "Edit Split Rule"
+              : "Create Split Rule"}
         </h2>
         <p className="mt-1 text-xs sm:text-sm text-[#667085]">
-          Configure automatic distribution of incoming funds
+          {reviewing
+            ? "Confirm your rule details before saving"
+            : "Configure automatic distribution of incoming funds"}
         </p>
       </div>
 
       <AuthAlert variant="error" message={error} />
 
-      <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
+      {!kycApproved && (
+        <div className="mt-4 rounded-xl border border-[#D1E9FF] bg-[#EFF8FF] px-3.5 py-2.5 text-xs text-[#0B5A91]">
+          KYC verification is required before activating split rules. This rule will be saved as a{" "}
+          <strong>Draft</strong> until you{" "}
+          <Link
+            to="/dashboard/onboarding"
+            onClick={onClose}
+            className="font-semibold underline"
+          >
+            complete KYC
+          </Link>
+          .
+        </div>
+      )}
+
+      {reviewing ? (
+        <div className="mt-5 space-y-4">
+          <div className="rounded-2xl border border-[#EAECF0] bg-[#F9FAFB] p-4 space-y-3 text-xs sm:text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[#667085]">Rule Name</span>
+              <span className="font-semibold text-[#101828]">{name.trim()}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[#667085]">Destination ({destinationType})</span>
+              <span className="font-medium text-[#101828] text-right">{selectedTargetLabel}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[#667085]">Allocation</span>
+              <span className="font-semibold text-[#33A7F5]">
+                {method === "percentage"
+                  ? `${Number(value)}% of confirmed salary`
+                  : formatNaira(Number(value), { decimals: 0 })}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[#667085]">Priority Order</span>
+              <span className="font-medium text-[#101828]">Priority #{priority} (1 = Highest)</span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[#667085]">Resulting Status</span>
+              <span
+                className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                  kycApproved
+                    ? "bg-[#ECFDF3] text-[#027A48]"
+                    : "bg-[#EFF8FF] text-[#0B5A91]"
+                }`}
+              >
+                {kycApproved ? "Active" : "Draft (Pending KYC)"}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => setReviewing(false)}
+              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] hover:bg-gray-50 cursor-pointer"
+            >
+              Back to Edit
+            </button>
+            <AuthSubmitButton
+              type="button"
+              onClick={handleConfirmSave}
+              isLoading={submitting}
+              loadingText="Saving rule..."
+            >
+              {!kycApproved
+                ? "Confirm & Save Draft"
+                : isEditing
+                  ? "Confirm & Save"
+                  : "Confirm & Activate"}
+            </AuthSubmitButton>
+          </div>
+        </div>
+      ) : (
+      <form onSubmit={validateAndContinueToReview} noValidate className="mt-5 space-y-4">
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-12">
           <div className="sm:col-span-7">
             <label
@@ -292,18 +431,44 @@ export default function SplitRuleModal({
               className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
             >
               {destinationType === "wallet"
-                ? walletOptions.map((wallet) => (
-                    <option key={wallet.id} value={String(wallet.id)}>
-                      {wallet.name} (current bal:{" "}
-                      {formatNaira(wallet.balance, { decimals: 2 })})
-                    </option>
-                  ))
-                : beneficiaryOptions.map((ben) => (
-                    <option key={ben.id} value={String(ben.id)}>
-                      {ben.name} ({ben.bankName})
-                    </option>
-                  ))}
+                ? walletOptions.map((wallet) => {
+                    const linked = ruleByWalletId.get(String(wallet.id));
+                    const taken = Boolean(linked && linked.id !== initialRule?.id);
+                    return (
+                      <option key={wallet.id} value={String(wallet.id)}>
+                        {wallet.name} (bal:{" "}
+                        {formatNaira(wallet.balance, { decimals: 0 })}
+                        {taken ? ` · Has rule: ${linked.name}` : ""})
+                      </option>
+                    );
+                  })
+                : beneficiaryOptions.map((ben) => {
+                    const linked = ruleByBeneficiaryId.get(String(ben.id));
+                    const taken = Boolean(linked && linked.id !== initialRule?.id);
+                    return (
+                      <option key={ben.id} value={String(ben.id)}>
+                        {ben.name} ({ben.bankName}
+                        {taken ? ` · Has rule: ${linked.name}` : ""})
+                      </option>
+                    );
+                  })}
             </select>
+          )}
+          {duplicateTargetRule && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              <span>
+                This destination already has a rule (<strong>{duplicateTargetRule.name}</strong>).
+              </span>
+              {onSelectExistingRule && (
+                <button
+                  type="button"
+                  onClick={() => onSelectExistingRule(duplicateTargetRule)}
+                  className="font-semibold text-[#33A7F5] hover:underline cursor-pointer"
+                >
+                  Reconfigure existing rule &rarr;
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -367,12 +532,17 @@ export default function SplitRuleModal({
         <AuthSubmitButton
           isLoading={submitting}
           loadingText="Saving rule..."
-          disabled={!hasTargets}
+          disabled={!hasTargets || Boolean(duplicateTargetRule)}
           className="mt-2"
         >
-          {isEditing ? "Save Split Rule" : "Activate Split Rule"}
+          {!kycApproved
+            ? "Review & Save Draft"
+            : isEditing
+              ? "Review Changes"
+              : "Review Rule"}
         </AuthSubmitButton>
       </form>
+      )}
     </Modal>
   );
 }

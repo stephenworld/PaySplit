@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
-import { Link, useOutletContext } from "react-router";
+import { Link, useNavigate, useOutletContext } from "react-router";
+import Modal from "../../../components/Modal";
+import { AuthAlert, AuthSubmitButton } from "../../../components/auth/AuthFormFields";
 import ChangePasswordModal from "../../../components/dashboard/profile/ChangePasswordModal";
 import ProfileSidebar from "../../../components/dashboard/profile/ProfileSidebar";
+import { useAuth } from "../../../context/AuthContext";
 import { profileService } from "../../../services/profileService";
+import { PAYDAY_OPTIONS } from "../dashboardData";
 
 const NOTIFICATION_CHANNELS = [
   { id: "push", label: "Push Notifications" },
@@ -10,7 +14,6 @@ const NOTIFICATION_CHANNELS = [
   { id: "email", label: "Email Notifications" },
 ];
 
-const PAYDAY_OPTIONS = ["1st", "5th", "15th", "20th", "25th", "28th", "30th"];
 const CURRENCY_OPTIONS = ["NGN", "USD", "GBP", "EUR"];
 const DIAL_CODES = ["+1", "+234", "+44", "+233", "+254"];
 
@@ -37,6 +40,8 @@ function SwitchToggle({ checked, onChange, disabled, label }) {
 }
 
 export default function Profile() {
+  const navigate = useNavigate();
+  const { logout } = useAuth();
   const { dashboardState, refreshDashboard } = useOutletContext();
 
   const [profileUser, setProfileUser] = useState(dashboardState.user);
@@ -63,6 +68,16 @@ export default function Profile() {
   const [formError, setFormError] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [supportModalOpen, setSupportModalOpen] = useState(false);
+  const [supportSubject, setSupportSubject] = useState("");
+  const [supportMessage, setSupportMessage] = useState("");
+  const [supportError, setSupportError] = useState("");
+  const [supportBusy, setSupportBusy] = useState(false);
+  const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [closePassword, setClosePassword] = useState("");
+  const [closeConfirmText, setCloseConfirmText] = useState("");
+  const [closeError, setCloseError] = useState("");
+  const [closeBusy, setCloseBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -247,11 +262,10 @@ export default function Profile() {
             wallets={dashboardState.wallets}
             uploadingPhoto={uploadingPhoto}
             onPhotoUpload={handlePhotoUpload}
-            onContactSupport={() =>
-              setStatusMessage(
-                "Support request logged — our team will reply to your registered email.",
-              )
-            }
+            onContactSupport={() => {
+              setSupportError("");
+              setSupportModalOpen(true);
+            }}
           />
         </div>
 
@@ -490,9 +504,14 @@ export default function Profile() {
             </section>
 
             <section>
-              <h2 className="text-base font-medium text-[#101828]">
-                Notifications
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-medium text-[#101828]">
+                  Notifications
+                </h2>
+                <span className="text-[11px] text-[#667085]">
+                  Mandatory security, OTP, and KYC compliance emails always deliver.
+                </span>
+              </div>
 
               <div
                 role="tablist"
@@ -566,6 +585,30 @@ export default function Profile() {
                   {profileUser.hasPassword ? "Change password" : "Set password"}
                 </button>
               </div>
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#FECDCA] bg-[#FEF3F2]/40 px-4 py-3.5">
+                <div>
+                  <p className="text-sm font-medium text-[#101828]">
+                    Close Account
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#667085]">
+                    Permanently deactivate access. Historical transaction and ledger records remain archived.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCloseError("");
+                    setClosePassword("");
+                    setCloseConfirmText("");
+                    setCloseModalOpen(true);
+                  }}
+                  className="rounded-xl border border-[#F04438]/50 bg-white px-4 py-2 text-xs sm:text-sm font-medium text-[#B42318] transition hover:bg-[#FEF3F2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F04438] cursor-pointer"
+                >
+                  Close account
+                </button>
+              </div>
             </section>
           </form>
         </div>
@@ -588,6 +631,188 @@ export default function Profile() {
           setStatusMessage("Your password has been updated.");
         }}
       />
+
+      {supportModalOpen && (
+        <Modal
+          isOpen={supportModalOpen}
+          onClose={() => setSupportModalOpen(false)}
+          ariaLabel="Contact PaySplit support"
+          className="max-w-[440px] p-6 sm:p-7"
+        >
+          <h2 className="text-lg font-semibold text-[#101828]">Contact Support</h2>
+          <p className="mt-1 text-xs sm:text-sm text-[#667085]">
+            Send a message to our support team about onboarding, splits, or transfers.
+          </p>
+          <AuthAlert variant="error" message={supportError} />
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (supportSubject.trim().length < 3) {
+                setSupportError("Please enter a short subject.");
+                return;
+              }
+              if (supportMessage.trim().length < 10) {
+                setSupportError("Please describe your issue (at least 10 characters).");
+                return;
+              }
+              setSupportBusy(true);
+              setSupportError("");
+              try {
+                const res = await profileService.submitSupportRequest({
+                  subject: supportSubject.trim(),
+                  message: supportMessage.trim(),
+                });
+                setSupportSubject("");
+                setSupportMessage("");
+                setSupportModalOpen(false);
+                setStatusMessage(
+                  res?.message || "Support ticket submitted.",
+                );
+              } catch (err) {
+                setSupportError(err?.message || "Unable to submit support request.");
+              } finally {
+                setSupportBusy(false);
+              }
+            }}
+            noValidate
+            className="mt-4 space-y-3.5"
+          >
+            <div>
+              <label htmlFor="support-subject" className="mb-1 block text-xs font-medium text-[#344054]">
+                Subject
+              </label>
+              <input
+                id="support-subject"
+                type="text"
+                disabled={supportBusy}
+                value={supportSubject}
+                onChange={(e) => setSupportSubject(e.target.value)}
+                placeholder="e.g., Salary account verification question"
+                className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              />
+            </div>
+            <div>
+              <label htmlFor="support-message" className="mb-1 block text-xs font-medium text-[#344054]">
+                Message
+              </label>
+              <textarea
+                id="support-message"
+                rows={4}
+                disabled={supportBusy}
+                value={supportMessage}
+                onChange={(e) => setSupportMessage(e.target.value)}
+                placeholder="Include relevant transaction references or details..."
+                className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              />
+            </div>
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                disabled={supportBusy}
+                onClick={() => setSupportModalOpen(false)}
+                className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <AuthSubmitButton isLoading={supportBusy} loadingText="Sending...">
+                Send Request
+              </AuthSubmitButton>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {closeModalOpen && (
+        <Modal
+          isOpen={closeModalOpen}
+          onClose={() => setCloseModalOpen(false)}
+          ariaLabel="Close account"
+          className="max-w-[440px] p-6 sm:p-7"
+        >
+          <h2 className="text-lg font-semibold text-[#101828]">Close PaySplit Account</h2>
+          <p className="mt-1 text-xs sm:text-sm text-[#667085]">
+            Closing your account pauses all active split rules and disables login access. Required financial and ledger records are retained safely.
+          </p>
+          <AuthAlert variant="error" message={closeError} />
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (closeConfirmText.trim().toUpperCase() !== "CLOSE") {
+                setCloseError('Type "CLOSE" in uppercase to confirm.');
+                return;
+              }
+              if (profileUser.hasPassword && !closePassword) {
+                setCloseError("Enter your current password to confirm.");
+                return;
+              }
+              setCloseBusy(true);
+              setCloseError("");
+              try {
+                await profileService.closeAccount({
+                  password: closePassword,
+                  confirmation: closeConfirmText.trim(),
+                });
+                setCloseModalOpen(false);
+                await logout?.();
+                navigate("/", { replace: true });
+              } catch (err) {
+                setCloseError(err?.message || "Unable to close account.");
+              } finally {
+                setCloseBusy(false);
+              }
+            }}
+            noValidate
+            className="mt-4 space-y-3.5"
+          >
+            {profileUser.hasPassword && (
+              <div>
+                <label htmlFor="close-account-password" className="mb-1 block text-xs font-medium text-[#344054]">
+                  Current Password
+                </label>
+                <input
+                  id="close-account-password"
+                  type="password"
+                  disabled={closeBusy}
+                  value={closePassword}
+                  onChange={(e) => setClosePassword(e.target.value)}
+                  className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+                />
+              </div>
+            )}
+            <div>
+              <label htmlFor="close-account-confirm" className="mb-1 block text-xs font-medium text-[#344054]">
+                Type CLOSE to confirm
+              </label>
+              <input
+                id="close-account-confirm"
+                type="text"
+                disabled={closeBusy}
+                value={closeConfirmText}
+                onChange={(e) => setCloseConfirmText(e.target.value)}
+                placeholder="CLOSE"
+                className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              />
+            </div>
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                disabled={closeBusy}
+                onClick={() => setCloseModalOpen(false)}
+                className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={closeBusy}
+                className="w-full rounded-xl bg-[#D92D20] py-2.5 text-sm font-medium text-white transition hover:bg-[#B42318] disabled:opacity-60 cursor-pointer"
+              >
+                {closeBusy ? "Closing..." : "Close Account"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 }

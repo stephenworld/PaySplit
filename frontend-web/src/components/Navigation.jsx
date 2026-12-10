@@ -64,13 +64,11 @@ export default function Navigation({ onOpenAuth }) {
             <>
               <Button
                 title="Login"
-                icon={<ArrowRight />}
                 onClick={() => onOpenAuth?.("login")}
                 style="bg-transparent px-3 py-2 text-white/90 hover:text-white"
               />
               <Button
                 title="Get Started"
-                icon={<ArrowRight />}
                 onClick={() => onOpenAuth?.("signup")}
                 style="bg-[#33A7F5] hover:bg-[#2696e3] font-medium px-5 py-2.5"
               />
@@ -141,7 +139,6 @@ export default function Navigation({ onOpenAuth }) {
               <>
                 <Button
                   title="Login"
-                  icon={<ArrowRight />}
                   onClick={() => {
                     setMenuOpen(false);
                     onOpenAuth?.("login");
@@ -150,7 +147,6 @@ export default function Navigation({ onOpenAuth }) {
                 />
                 <Button
                   title="Get Started"
-                  icon={<ArrowRight />}
                   onClick={() => {
                     setMenuOpen(false);
                     onOpenAuth?.("signup");

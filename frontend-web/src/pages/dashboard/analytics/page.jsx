@@ -1,18 +1,17 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Link, useOutletContext } from "react-router";
 import {
   CashFlowCard,
   SalaryPartitionCard,
 } from "../../../components/dashboard/DashboardCharts";
 import {
-  DATE_RANGE_OPTIONS,
   computeSplitSummary,
   formatNaira,
 } from "../dashboardData";
 
 export default function Analytics() {
-  const { dashboardState } = useOutletContext();
-  const [dateRange, setDateRange] = useState(DATE_RANGE_OPTIONS[0]);
+  const { dashboardState, cashFlowPeriod, changeCashFlowPeriod } =
+    useOutletContext();
 
   const {
     salaryIncome,
@@ -91,8 +90,8 @@ export default function Analytics() {
         <div className="lg:col-span-8">
           <CashFlowCard
             totalAmount={salaryIncome.monthlySalary || totalWalletBalance}
-            dateRange={dateRange}
-            onDateRangeChange={setDateRange}
+            dateRange={cashFlowPeriod}
+            onDateRangeChange={changeCashFlowPeriod}
             series={cashFlowSeries}
           />
         </div>

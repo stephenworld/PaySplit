@@ -1,6 +1,9 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router";
-import { formatNaira } from "../../../pages/dashboard/dashboardData";
+import {
+  KYC_STATUS_META,
+  formatNaira,
+} from "../../../pages/dashboard/dashboardData";
 
 const WALLET_TONES = {
   green: {
@@ -73,6 +76,7 @@ export default function ProfileSidebar({
   onContactSupport,
 }) {
   const fileInputRef = useRef(null);
+  const kycMeta = KYC_STATUS_META[user.kycStatus] || KYC_STATUS_META.not_started;
 
   const handleFileSelected = async (event) => {
     const file = event.target.files?.[0];
@@ -116,7 +120,25 @@ export default function ProfileSidebar({
             <dt className="text-[#667085]">Member since:</dt>
             <dd className="font-medium text-[#101828]">{user.memberSince}</dd>
           </div>
+          <div className="flex items-center justify-between gap-2">
+            <dt className="text-[#667085]">KYC Status:</dt>
+            <dd>
+              <span
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${kycMeta.tone}`}
+              >
+                {kycMeta.label}
+              </span>
+            </dd>
+          </div>
         </dl>
+        {user.kycStatus !== "approved" && (
+          <p className="mt-2.5 text-[11px] text-[#475467]">
+            {kycMeta.nextStep}{" "}
+            <Link to="/dashboard/onboarding" className="font-medium text-[#33A7F5] hover:underline">
+              Continue KYC &rarr;
+            </Link>
+          </p>
+        )}
 
         <input
           ref={fileInputRef}

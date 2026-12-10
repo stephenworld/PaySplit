@@ -43,6 +43,31 @@ const INTERNATIONAL_METHODS = [
   },
 ];
 
+const PHONE_RULES_BY_DIAL_CODE = {
+  "+234": { min: 10, max: 11, label: "Nigeria" },
+  "+233": { min: 9, max: 10, label: "Ghana" },
+  "+254": { min: 9, max: 10, label: "Kenya" },
+  "+44": { min: 10, max: 11, label: "United Kingdom" },
+  "+1": { min: 10, max: 10, label: "United States" },
+};
+
+function validatePhoneByDialCode(dialCode, phone) {
+  const digits = (phone || "").replace(/\D/g, "");
+  const rule = PHONE_RULES_BY_DIAL_CODE[dialCode];
+  if (rule) {
+    if (digits.length < rule.min || digits.length > rule.max) {
+      const rangeText =
+        rule.min === rule.max ? `${rule.min}` : `${rule.min}–${rule.max}`;
+      return `Please enter a valid ${rule.label} phone number (${rangeText} digits).`;
+    }
+    return "";
+  }
+  if (digits.length < 7 || digits.length > 15) {
+    return "Please enter a valid mobile phone number.";
+  }
+  return "";
+}
+
 /**
  * Step 1: Country & Mobile Phone Number.
  */
@@ -53,17 +78,22 @@ export function ProfileBasicsStep({ values, onChange, onContinue }) {
   const handleCountryChange = (event) => {
     const selectedCountry = event.target.value;
     const match = COUNTRY_OPTIONS.find((c) => c.name === selectedCountry);
+    const nextRegion = selectedCountry === "Nigeria" ? "nigeria" : "international";
+    const nextMethod = nextRegion === "nigeria" ? "bvn" : "passport";
     onChange({
       country: selectedCountry,
       dialCode: match?.dialCode ?? values.dialCode,
+      region: nextRegion,
+      method: nextMethod,
+      idNumber: "",
     });
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    const digits = (values.phone || "").replace(/\D/g, "");
-    if (digits.length < 7) {
-      setPhoneError("Please enter a valid mobile phone number.");
+    const validationErr = validatePhoneByDialCode(values.dialCode, values.phone);
+    if (validationErr) {
+      setPhoneError(validationErr);
       return;
     }
 
@@ -203,9 +233,23 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
         setError(`Please enter a valid 11-digit ${activeMethod.shortLabel}.`);
         return;
       }
-    } else if (cleaned.length < 6) {
-      setError(`Please enter a valid ${activeMethod.shortLabel} number.`);
-      return;
+    } else {
+      if (!(values.legalName || "").trim()) {
+        setError("Legal full name is required for international verification.");
+        return;
+      }
+      if (!(values.dateOfBirth || "").trim()) {
+        setError("Date of birth is required for international verification.");
+        return;
+      }
+      if (!(values.residentialAddress || "").trim()) {
+        setError("Residential address is required for international verification.");
+        return;
+      }
+      if (cleaned.length < 6) {
+        setError(`Please enter a valid ${activeMethod.shortLabel} number.`);
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -308,6 +352,79 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
           })}
         </div>
       </div>
+
+      {values.region === "international" && (
+        <div className="mt-4 space-y-3 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-4">
+          <div>
+            <label
+              htmlFor="onboarding-legal-name"
+              className="mb-1 block text-xs font-medium text-[#344054]"
+            >
+              Legal Full Name <span className="text-[#33A7F5]">*</span>
+            </label>
+            <input
+              id="onboarding-legal-name"
+              type="text"
+              disabled={submitting}
+              value={values.legalName || ""}
+              onChange={(e) => {
+                onChange({ legalName: e.target.value });
+                if (error) setError("");
+              }}
+              placeholder="As shown on your identity document"
+              className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="onboarding-dob"
+                className="mb-1 block text-xs font-medium text-[#344054]"
+              >
+                Date of Birth <span className="text-[#33A7F5]">*</span>
+              </label>
+              <input
+                id="onboarding-dob"
+                type="date"
+                disabled={submitting}
+                value={values.dateOfBirth || ""}
+                onChange={(e) => {
+                  onChange({ dateOfBirth: e.target.value });
+                  if (error) setError("");
+                }}
+                className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="onboarding-address"
+                className="mb-1 block text-xs font-medium text-[#344054]"
+              >
+                Residential Address <span className="text-[#33A7F5]">*</span>
+              </label>
+              <input
+                id="onboarding-address"
+                type="text"
+                disabled={submitting}
+                value={values.residentialAddress || ""}
+                onChange={(e) => {
+                  onChange({ residentialAddress: e.target.value });
+                  if (error) setError("");
+                }}
+                placeholder="Street, city, postal code"
+                className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              />
+            </div>
+          </div>
+
+          <p className="text-[11px] text-[#667085]">
+            International submissions undergo compliance review before financial
+            splits are unlocked.
+          </p>
+        </div>
+      )}
 
       <div className="mt-4">
         <label htmlFor="onboarding-id-number" className="sr-only">

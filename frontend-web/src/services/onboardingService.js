@@ -7,10 +7,24 @@ export const onboardingService = {
       body: { country, dial_code: dialCode, phone },
     }),
 
-  initiateIdentity: ({ region, method, idNumber }) =>
+  initiateIdentity: ({
+    region,
+    method,
+    idNumber,
+    legalName,
+    dateOfBirth,
+    residentialAddress,
+  }) =>
     apiRequest("/api/onboarding/identity/initiate", {
       method: "POST",
-      body: { region, method, id_number: idNumber },
+      body: {
+        region,
+        method,
+        id_number: idNumber,
+        ...(legalName ? { legal_name: legalName } : {}),
+        ...(dateOfBirth ? { date_of_birth: dateOfBirth } : {}),
+        ...(residentialAddress ? { residential_address: residentialAddress } : {}),
+      },
     }),
 
   verifyIdentityOtp: ({ code }) =>

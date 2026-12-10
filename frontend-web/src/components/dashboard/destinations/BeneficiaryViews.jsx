@@ -358,6 +358,8 @@ export function BeneficiaryDetailView({
   onExportTransfer,
   onSelectTransaction,
 }) {
+  const [showAccountNumber, setShowAccountNumber] = useState(false);
+
   const transferHistory = useMemo(
     () =>
       transactions.filter(
@@ -419,7 +421,7 @@ export function BeneficiaryDetailView({
                   ? linkedRule.method === "percentage"
                     ? `${linkedRule.value}%`
                     : formatNaira(linkedRule.value, { decimals: 0 })
-                  : `${beneficiary.linkedRulePercent || 20}%`}
+                  : "No split rule linked"}
               </p>
 
               <button
@@ -430,7 +432,7 @@ export function BeneficiaryDetailView({
                 <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                 </svg>
-                <span>Reconfigure Rule</span>
+                <span>{linkedRule ? "Reconfigure Rule" : "Create Rule"}</span>
               </button>
             </div>
             <p className="mt-3 text-xs text-[#667085]">
@@ -442,12 +444,23 @@ export function BeneficiaryDetailView({
           </section>
 
           <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs text-[#667085]">Account Number:</span>
-              <CopyAccountButton value={beneficiary.accountNumber} />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAccountNumber((prev) => !prev)}
+                  className="text-[11px] font-medium text-[#33A7F5] hover:underline cursor-pointer"
+                >
+                  {showAccountNumber ? "Hide" : "Show"}
+                </button>
+                <CopyAccountButton value={beneficiary.accountNumber} />
+              </div>
             </div>
             <p className="mt-1 text-2xl font-medium tracking-tight text-[#101828]">
-              {beneficiary.accountNumber}
+              {showAccountNumber
+                ? beneficiary.accountNumber
+                : maskAccountNumber(beneficiary.accountNumber)}
             </p>
 
             <dl className="mt-4 space-y-3 text-xs">

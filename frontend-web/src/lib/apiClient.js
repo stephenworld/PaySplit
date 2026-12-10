@@ -8,7 +8,7 @@ const API_BASE_URL = (
 
 let unauthorizedHandler = null;
 
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(message, status, data = null) {
     super(message);
     this.name = "ApiError";
@@ -46,6 +46,13 @@ export function registerUnauthorizedHandler(handler) {
   };
 }
 
+export function createIdempotencyKey() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function buildUrl(path, query) {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const url = new URL(`${API_BASE_URL}${normalizedPath}`);
@@ -57,6 +64,31 @@ function buildUrl(path, query) {
     });
   }
   return url.toString();
+}
+
+function extractErrorMessage(data, fallback) {
+  if (typeof data === "string" && data.trim()) {
+    return data;
+  }
+  if (data && typeof data === "object") {
+    const rawDetail = data.detail ?? data.message;
+    if (typeof rawDetail === "string" && rawDetail.trim()) {
+      return rawDetail;
+    }
+    if (Array.isArray(rawDetail) && rawDetail.length > 0) {
+      const messages = rawDetail
+        .map((item) => {
+          if (typeof item === "string") return item;
+          if (item && typeof item === "object" && item.msg) return String(item.msg);
+          return "";
+        })
+        .filter(Boolean);
+      if (messages.length > 0) {
+        return messages.join("; ");
+      }
+    }
+  }
+  return fallback;
 }
 
 export async function apiRequest(
@@ -72,12 +104,20 @@ export async function apiRequest(
     ...headers,
   };
 
-  const response = await fetch(buildUrl(path, query), {
-    method,
-    headers: requestHeaders,
-    credentials: "include",
-    body: body ? (isFormData ? body : JSON.stringify(body)) : undefined,
-  });
+  let response;
+  try {
+    response = await fetch(buildUrl(path, query), {
+      method,
+      headers: requestHeaders,
+      credentials: "include",
+      body: body ? (isFormData ? body : JSON.stringify(body)) : undefined,
+    });
+  } catch (err) {
+    throw new ApiError(
+      err?.message || "Unable to reach the server. Please try again.",
+      0,
+    );
+  }
 
   const contentType = response.headers.get("content-type") || "";
   const data = contentType.includes("application/json")
@@ -89,10 +129,10 @@ export async function apiRequest(
       setAuthToken(null);
       unauthorizedHandler?.();
     }
-    const detail =
-      (data && typeof data === "object" && (data.detail || data.message)) ||
-      (typeof data === "string" && data) ||
-      `Request failed (${response.status})`;
+    const detail = extractErrorMessage(
+      data,
+      `Request failed (${response.status})`,
+    );
     throw new ApiError(String(detail), response.status, data);
   }
 

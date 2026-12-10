@@ -1,7 +1,8 @@
-import { apiRequest } from "../lib/apiClient";
+import { apiRequest, createIdempotencyKey } from "../lib/apiClient";
 
 export const dashboardService = {
-  getSummary: () => apiRequest("/api/dashboard/summary"),
+  getSummary: ({ period = "6m" } = {}) =>
+    apiRequest(`/api/dashboard/summary?period=${encodeURIComponent(period)}`),
 
   setupPartitions: ({
     employer,
@@ -25,17 +26,15 @@ export const dashboardService = {
       },
     }),
 
-  recordSalaryDeposit: ({ amount, source }) =>
+  recordSalaryDeposit: ({ amount, source, idempotencyKey }) =>
     apiRequest("/api/dashboard/salary/deposit", {
       method: "POST",
+      headers: {
+        "Idempotency-Key": idempotencyKey || createIdempotencyKey(),
+      },
       body: {
         amount: Number(amount),
         ...(source ? { source } : {}),
       },
-    }),
-
-  markNotificationRead: (notificationId) =>
-    apiRequest(`/api/dashboard/notifications/${notificationId}/read`, {
-      method: "PATCH",
     }),
 };

@@ -28,6 +28,7 @@ export default function Destinations() {
   } = useOutletContext();
 
   const {
+    user,
     wallets,
     beneficiaries,
     splitRules,
@@ -35,6 +36,9 @@ export default function Destinations() {
     salaryIncome,
     salaryBalance,
   } = dashboardState;
+  const isKycApproved = Boolean(
+    user?.kycStatus === "approved" || user?.onboardingCompleted,
+  );
 
   const [transactions, setTransactions] = useState(recentActivities);
   const [activeTab, setActiveTab] = useState("wallets");
@@ -161,6 +165,7 @@ export default function Destinations() {
             wallet={selectedWallet}
             linkedRule={findWalletRule(selectedWallet)}
             transactions={transactions}
+            kycApproved={isKycApproved}
             onBack={() => setSelectedWalletId(null)}
             onEditWallet={(wallet) => {
               setEditingWallet(wallet);
@@ -206,13 +211,10 @@ export default function Destinations() {
             }}
             onExportTransfer={async (txn) => {
               try {
-                await transactionsService.exportCsv({
-                  search: txn.reference,
-                  filename: `${txn.reference.toLowerCase()}.csv`,
-                });
-                showStatus(`Exported receipt ${txn.reference}.`);
+                await transactionsService.downloadReceipt(txn);
+                showStatus(`Downloaded PDF receipt ${txn.reference}.`);
               } catch (err) {
-                handleActionError(err, "Unable to export receipt.");
+                handleActionError(err, "Unable to download receipt.");
               }
             }}
             onSelectTransaction={setSelectedTxn}
@@ -337,13 +339,16 @@ export default function Destinations() {
           }}
           onCreateAndRule={(wallet) => {
             if (!wallet?.id) return;
-            setRuleModalSeed({
-              name: `${wallet.name} Rule`,
-              destinationType: "wallet",
-              walletId: wallet.id,
-              method: "fixed",
-              value: "",
-            });
+            const existing = findWalletRule(wallet);
+            setRuleModalSeed(
+              existing ?? {
+                name: `${wallet.name} Rule`,
+                destinationType: "wallet",
+                walletId: wallet.id,
+                method: "fixed",
+                value: "",
+              },
+            );
           }}
         />
       )}
@@ -353,6 +358,11 @@ export default function Destinations() {
           isOpen={Boolean(moveModalWallet)}
           wallet={moveModalWallet}
           salaryBalance={salaryBalance}
+          salaryAccount={{
+            accountNumber: user.accountNumber,
+            bankName: user.bankName,
+            accountName: `${user.firstName} ${user.lastName}`.trim(),
+          }}
           onClose={() => setMoveModalWallet(null)}
           onMove={async (movePayload) => {
             await moveWalletFunds(movePayload);
@@ -382,13 +392,16 @@ export default function Destinations() {
           }}
           onSaveAndCreateRule={(beneficiary) => {
             if (!beneficiary?.id) return;
-            setRuleModalSeed({
-              name: `${beneficiary.name} Split`,
-              destinationType: "beneficiary",
-              beneficiaryId: beneficiary.id,
-              method: "fixed",
-              value: "",
-            });
+            const existing = findBeneficiaryRule(beneficiary);
+            setRuleModalSeed(
+              existing ?? {
+                name: `${beneficiary.name} Split`,
+                destinationType: "beneficiary",
+                beneficiaryId: beneficiary.id,
+                method: "fixed",
+                value: "",
+              },
+            );
           }}
         />
       )}
@@ -405,6 +418,8 @@ export default function Destinations() {
           walletOptions={wallets}
           beneficiaryOptions={beneficiaries}
           monthlySalary={salaryIncome.monthlySalary}
+          kycApproved={isKycApproved}
+          onSelectExistingRule={(existingRule) => setRuleModalSeed(existingRule)}
           onClose={() => setRuleModalSeed(null)}
           onSave={async (rulePayload) => {
             await saveSplitRule(rulePayload);
@@ -418,13 +433,10 @@ export default function Destinations() {
         onClose={() => setSelectedTxn(null)}
         onExportReceipt={async (txn) => {
           try {
-            await transactionsService.exportCsv({
-              search: txn.reference,
-              filename: `${txn.reference.toLowerCase()}.csv`,
-            });
-            showStatus(`Exported receipt ${txn.reference}.`);
+            await transactionsService.downloadReceipt(txn);
+            showStatus(`Downloaded PDF receipt ${txn.reference}.`);
           } catch (err) {
-            handleActionError(err, "Unable to export receipt.");
+            handleActionError(err, "Unable to download receipt.");
           }
         }}
       />

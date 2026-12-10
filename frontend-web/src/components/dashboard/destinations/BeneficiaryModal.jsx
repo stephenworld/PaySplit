@@ -4,11 +4,13 @@ import { AuthAlert } from "../../auth/AuthFormFields";
 import { destinationsService } from "../../../services/destinationsService";
 
 const BENEFICIARY_CATEGORIES = [
-  "Emergency",
-  "Food & Drinks",
-  "Family Support",
+  "Family",
+  "Personal",
+  "Rent",
   "Utilities",
-  "Rent & Housing",
+  "Education",
+  "Bills",
+  "Other",
 ];
 
 /**
@@ -31,7 +33,7 @@ export default function BeneficiaryModal({
     initialBeneficiary?.accountNumber ?? "",
   );
   const [category, setCategory] = useState(
-    initialBeneficiary?.category ?? "Emergency",
+    initialBeneficiary?.category ?? "Family",
   );
   const [narration, setNarration] = useState(
     initialBeneficiary?.narration ?? "",
@@ -241,7 +243,11 @@ export default function BeneficiaryModal({
               onChange={(e) => setCategory(e.target.value)}
               className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
             >
-              {BENEFICIARY_CATEGORIES.map((cat) => (
+              {(initialBeneficiary?.category &&
+              !BENEFICIARY_CATEGORIES.includes(initialBeneficiary.category)
+                ? [initialBeneficiary.category, ...BENEFICIARY_CATEGORIES]
+                : BENEFICIARY_CATEGORIES
+              ).map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}
                 </option>

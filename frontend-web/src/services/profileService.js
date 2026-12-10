@@ -58,4 +58,19 @@ export const profileService = {
         new_password: newPassword,
       },
     }),
+
+  submitSupportRequest: ({ subject, message }) =>
+    apiRequest("/api/profile/support", {
+      method: "POST",
+      body: { subject, message },
+    }),
+
+  closeAccount: ({ password, confirmation }) =>
+    apiRequest("/api/profile/close-account", {
+      method: "POST",
+      body: {
+        password: password || null,
+        confirmation,
+      },
+    }),
 };

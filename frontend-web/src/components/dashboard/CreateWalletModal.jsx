@@ -4,12 +4,14 @@ import { AuthAlert } from "../auth/AuthFormFields";
 import { WALLET_ACCENT_OPTIONS } from "../../pages/dashboard/dashboardData";
 
 const WALLET_CATEGORIES = [
-  "Emergency",
-  "Vacation",
-  "Investment",
   "Savings",
-  "Rent & Housing",
-  "Bills & Utilities",
+  "Emergency",
+  "Rent",
+  "Bills",
+  "Education",
+  "Travel",
+  "Investment",
+  "Other",
 ];
 
 /**
@@ -26,7 +28,10 @@ export default function CreateWalletModal({
 
   const [name, setName] = useState(initialWallet?.name ?? "");
   const [category, setCategory] = useState(
-    initialWallet?.category ?? "Emergency",
+    initialWallet?.category ?? "Savings",
+  );
+  const [description, setDescription] = useState(
+    initialWallet?.description ?? "",
   );
   const [targetAmount, setTargetAmount] = useState(
     initialWallet?.targetAmount ? String(initialWallet.targetAmount) : "",
@@ -38,6 +43,11 @@ export default function CreateWalletModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
+  const categoryOptions =
+    initialWallet?.category && !WALLET_CATEGORIES.includes(initialWallet.category)
+      ? [initialWallet.category, ...WALLET_CATEGORIES]
+      : WALLET_CATEGORIES;
+
   const activeAccent =
     WALLET_ACCENT_OPTIONS.find((item) => item.id === accent) ??
     WALLET_ACCENT_OPTIONS[0];
@@ -48,9 +58,11 @@ export default function CreateWalletModal({
       return;
     }
 
-    const parsedTarget = Number(targetAmount);
-    if (!noTarget && (Number.isNaN(parsedTarget) || parsedTarget <= 0)) {
-      setError("Enter a valid target amount or select No Targeted Amount.");
+    const trimmedTarget = targetAmount.trim();
+    const hasTargetValue = !noTarget && trimmedTarget !== "";
+    const parsedTarget = hasTargetValue ? Number(trimmedTarget) : 0;
+    if (hasTargetValue && (Number.isNaN(parsedTarget) || parsedTarget <= 0)) {
+      setError("Enter a valid target amount or leave it blank.");
       return;
     }
 
@@ -58,8 +70,9 @@ export default function CreateWalletModal({
       id: initialWallet?.id,
       name: name.trim(),
       category,
-      targetAmount: noTarget ? 0 : parsedTarget,
-      noTarget,
+      description: description.trim(),
+      targetAmount: hasTargetValue ? parsedTarget : 0,
+      noTarget: !hasTargetValue,
       accent,
     };
 
@@ -69,6 +82,7 @@ export default function CreateWalletModal({
       const createdWallet = await onCreate?.(payload);
       if (!isEditing) {
         setName("");
+        setDescription("");
         setTargetAmount("");
         setNoTarget(false);
       }
@@ -145,7 +159,7 @@ export default function CreateWalletModal({
               onChange={(e) => setCategory(e.target.value)}
               className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
             >
-              {WALLET_CATEGORIES.map((cat) => (
+              {categoryOptions.map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}
                 </option>
@@ -158,7 +172,7 @@ export default function CreateWalletModal({
               htmlFor="create-wallet-amount"
               className="mb-1.5 block text-xs font-medium text-[#344054]"
             >
-              Budget Target Amount (₦)
+              Target Amount (₦, optional)
             </label>
             <input
               id="create-wallet-amount"
@@ -215,6 +229,25 @@ export default function CreateWalletModal({
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="sm:col-span-2">
+            <label
+              htmlFor="create-wallet-description"
+              className="mb-1.5 block text-xs font-medium text-[#344054]"
+            >
+              Description (optional)
+            </label>
+            <textarea
+              id="create-wallet-description"
+              rows={2}
+              maxLength={240}
+              disabled={submitting}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="What are you saving or partitioning towards?"
+              className="w-full rounded-xl border border-gray-200 px-3.5 py-2 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 disabled:bg-gray-50"
+            />
           </div>
         </div>
 

@@ -116,36 +116,76 @@ export default function TransactionDetailsDrawer({
               <div className="flex items-center justify-between gap-4">
                 <dt className="text-[#667085]">Settlement Reference</dt>
                 <dd className="font-medium text-[#101828] text-right">
-                  Ref: {transaction.reference}
+                  {transaction.reference}
+                </dd>
+              </div>
+              {transaction.providerRef && (
+                <div className="flex items-center justify-between gap-4">
+                  <dt className="text-[#667085]">Provider Reference</dt>
+                  <dd className="font-medium text-[#101828] text-right">
+                    {transaction.providerRef}
+                  </dd>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-4">
+                <dt className="text-[#667085]">Applicable Fee</dt>
+                <dd className="font-medium text-[#101828] text-right">
+                  {formatNaira(transaction.feeAmount || 0, { decimals: 2 })}
                 </dd>
               </div>
             </dl>
+
+            {(transaction.status === "Failed" || transaction.status === "Pending") && (
+              <div
+                className={`mt-4 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  transaction.status === "Failed"
+                    ? "border-red-200 bg-red-50 text-red-700"
+                    : "border-amber-200 bg-amber-50 text-amber-800"
+                }`}
+              >
+                <p className="font-medium">
+                  {transaction.status === "Failed" ? "Transfer Failed" : "Awaiting Confirmation"}
+                </p>
+                <p className="mt-0.5 leading-relaxed">
+                  {transaction.failureReason ||
+                    (transaction.status === "Failed"
+                      ? "Provider transfer did not complete. Contact support or await admin reconciliation."
+                      : "Provider confirmation is still pending; funds are not marked settled yet.")}
+                </p>
+              </div>
+            )}
           </div>
         </div>
 
         {/* Footer Export */}
-        <div className="flex justify-end border-t border-[#F2F4F7] px-5 py-4">
-          <button
-            type="button"
-            onClick={() => onExportReceipt?.(transaction)}
-            className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs sm:text-sm font-medium text-[#344054] transition hover:bg-gray-100 cursor-pointer"
-          >
-            <svg
-              className="h-4 w-4 text-[#475467]"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              aria-hidden="true"
+        <div className="flex items-center justify-between border-t border-[#F2F4F7] px-5 py-4">
+          {transaction.status === "Success" ? (
+            <button
+              type="button"
+              onClick={() => onExportReceipt?.(transaction)}
+              className="ml-auto inline-flex items-center gap-1.5 rounded-xl bg-[#33A7F5] px-4 py-2 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
             >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M12 16V4m0 0l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"
-              />
-            </svg>
-            <span>Export</span>
-          </button>
+              <svg
+                className="h-4 w-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M12 16V4m0 0l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"
+                />
+              </svg>
+              <span>Download Receipt (PDF)</span>
+            </button>
+          ) : (
+            <p className="text-[11px] text-[#667085]">
+              Receipts are issued only for completed (Success) transactions.
+            </p>
+          )}
         </div>
       </aside>
     </div>

@@ -3,13 +3,13 @@ import Modal from "../Modal";
 import { AuthAlert } from "../auth/AuthFormFields";
 import {
   PARTITION_WIZARD_STEPS,
+  PAYDAY_OPTIONS,
   WALLET_ACCENT_OPTIONS,
   computeRuleMonthlyAmount,
   formatNaira,
 } from "../../pages/dashboard/dashboardData";
 import { destinationsService } from "../../services/destinationsService";
 
-const PAYDAY_OPTIONS = ["1st", "5th", "15th", "20th", "25th", "28th", "30th"];
 const CATEGORIES = [
   "Emergency",
   "Vacation",

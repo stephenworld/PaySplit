@@ -426,12 +426,18 @@ export function WalletOverviewSection({
                   </p>
                 </div>
 
-                <div className="mt-5">
-                  <HatchedTargetProgress
-                    targetAmount={wallet.targetAmount}
-                    percent={wallet.progressPercent}
-                  />
-                </div>
+                {wallet.targetAmount > 0 ? (
+                  <div className="mt-5">
+                    <HatchedTargetProgress
+                      targetAmount={wallet.targetAmount}
+                      percent={wallet.progressPercent}
+                    />
+                  </div>
+                ) : (
+                  <p className="mt-4 text-xs text-[#667085]">
+                    {wallet.description || "Flexible wallet without a target goal."}
+                  </p>
+                )}
 
                 <div className="mt-5 flex items-center justify-between border-t border-dashed border-gray-200 pt-3.5 text-xs">
                   <span className="text-[#667085]">
@@ -473,6 +479,7 @@ export function WalletDetailView({
   wallet,
   linkedRule,
   transactions,
+  kycApproved = true,
   onBack,
   onEditWallet,
   onMoveFunds,
@@ -489,6 +496,16 @@ export function WalletDetailView({
     [transactions, wallet.id, wallet.name],
   );
 
+  const pendingAmount = useMemo(
+    () =>
+      walletTxns
+        .filter((txn) => ["Pending", "Processing"].includes(txn.status))
+        .reduce((sum, txn) => sum + Math.abs(Number(txn.amount) || 0), 0),
+    [walletTxns],
+  );
+
+  const hasTarget = Number(wallet.targetAmount) > 0;
+
   return (
     <div className="space-y-5">
       {/* Header Bar */}
@@ -500,6 +517,9 @@ export function WalletDetailView({
         >
           <span aria-hidden="true">&larr;</span>
           <span>{wallet.name}</span>
+          <span className="rounded-full bg-[#F2F4F7] px-2.5 py-0.5 text-xs font-normal text-[#475467]">
+            {wallet.category}
+          </span>
         </button>
 
         <div className="flex items-center gap-2.5">
@@ -517,19 +537,35 @@ export function WalletDetailView({
 
           <button
             type="button"
+            disabled={!kycApproved}
+            title={
+              kycApproved
+                ? "Move funds between wallet and salary account"
+                : "Complete KYC verification to unlock wallet moves"
+            }
             onClick={() => onMoveFunds(wallet)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#33A7F5] px-4 py-2 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#33A7F5] px-4 py-2 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
             </svg>
-            <span>Move</span>
+            <span>{kycApproved ? "Move" : "Move (KYC Required)"}</span>
           </button>
         </div>
       </div>
 
-      {/* 4 Summary Metric Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {wallet.description && (
+        <p className="rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-4 py-2.5 text-xs sm:text-sm text-[#475467]">
+          {wallet.description}
+        </p>
+      )}
+
+      {/* Summary Metric Cards */}
+      <div
+        className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+          hasTarget ? "xl:grid-cols-4" : "xl:grid-cols-4"
+        }`}
+      >
         <div className="rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_90%_15%,rgba(51,167,245,0.09),transparent_60%)] bg-white p-5">
           <div className="flex items-center justify-between text-xs font-medium text-[#344054]">
             <span>Available Balance</span>
@@ -565,6 +601,21 @@ export function WalletDetailView({
           </p>
         </div>
 
+        <div className="rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_90%_15%,rgba(51,167,245,0.09),transparent_60%)] bg-white p-5">
+          <div className="flex items-center justify-between text-xs font-medium text-[#344054]">
+            <span>Pending / Unavailable</span>
+            <span className="text-[#98A2B3]">&rsaquo;</span>
+          </div>
+          <p className="mt-3 text-2xl font-semibold text-[#101828]">
+            {formatNaira(pendingAmount, { decimals: 0 })}
+          </p>
+          <p className="mt-2 text-xs text-[#667085]">
+            {pendingAmount > 0 ? "Awaiting settlement" : "No pending holds"}
+          </p>
+        </div>
+      </div>
+
+      {hasTarget && (
         <div className="flex flex-col justify-between rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_90%_15%,rgba(51,167,245,0.09),transparent_60%)] bg-white p-5">
           <p className="text-xs font-medium text-[#344054]">
             Goal Progress Target
@@ -576,7 +627,7 @@ export function WalletDetailView({
             />
           </div>
         </div>
-      </div>
+      )}
 
       {/* Linked Rule Card */}
       <section className="space-y-2.5">
@@ -589,7 +640,7 @@ export function WalletDetailView({
                 ? linkedRule.method === "percentage"
                   ? `${linkedRule.value}%`
                   : formatNaira(linkedRule.value, { decimals: 0 })
-                : `${wallet.linkedRulePercent || 0}%`}
+                : "No rule linked"}
             </p>
           </div>
 
@@ -608,7 +659,7 @@ export function WalletDetailView({
               <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
-              <span>Reconfigure Rule</span>
+              <span>{linkedRule ? "Reconfigure Rule" : "Create Rule"}</span>
             </button>
           </div>
         </div>

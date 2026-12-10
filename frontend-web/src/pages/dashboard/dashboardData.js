@@ -1,8 +1,66 @@
 export const DATE_RANGE_OPTIONS = [
-  "Dec 01 - Dec 09",
-  "Nov 01 - Nov 30",
-  "Last 6 Months",
+  { id: "30d", label: "Last 30 Days" },
+  { id: "3m", label: "Last 3 Months" },
+  { id: "6m", label: "Last 6 Months" },
+  { id: "12m", label: "Last 12 Months" },
 ];
+
+function getDayOrdinal(day) {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
+  switch (day % 10) {
+    case 1:
+      return `${day}st`;
+    case 2:
+      return `${day}nd`;
+    case 3:
+      return `${day}rd`;
+    default:
+      return `${day}th`;
+  }
+}
+
+export const PAYDAY_OPTIONS = Array.from({ length: 31 }, (_, idx) =>
+  getDayOrdinal(idx + 1),
+);
+
+export const KYC_STATUS_META = {
+  not_started: {
+    label: "Not started",
+    tone: "bg-[#F2F4F7] text-[#344054] border-[#EAECF0]",
+    nextStep: "Complete identity verification to unlock financial splits.",
+  },
+  in_progress: {
+    label: "In progress",
+    tone: "bg-[#EFF8FF] text-[#0B5A91] border-[#D1E9FF]",
+    nextStep: "Resume your remaining KYC verification step.",
+  },
+  pending_review: {
+    label: "Pending review",
+    tone: "bg-[#FFFAEB] text-[#B54708] border-[#FEDF89]",
+    nextStep: "Your documents are under compliance review.",
+  },
+  action_required: {
+    label: "Action required",
+    tone: "bg-[#FFFAEB] text-[#B54708] border-[#FEDF89]",
+    nextStep: "Updated identity information is required to continue.",
+  },
+  approved: {
+    label: "Approved",
+    tone: "bg-[#ECFDF3] text-[#027A48] border-[#D1FADF]",
+    nextStep: "Full financial features and salary collection account are unlocked.",
+  },
+  rejected: {
+    label: "Rejected",
+    tone: "bg-[#FEF3F2] text-[#B42318] border-[#FECDCA]",
+    nextStep: "Re-submit valid identity documents or contact support.",
+  },
+  reverification_required: {
+    label: "Re-verification required",
+    tone: "bg-[#FEF3F2] text-[#B42318] border-[#FECDCA]",
+    nextStep: "Complete identity re-verification to restore financial execution.",
+  },
+};
 
 export const ONBOARDING_STEPS = [
   { id: "profile", label: "Profile Basics" },
@@ -23,15 +81,6 @@ export const WALLET_ACCENT_OPTIONS = [
   { id: "red", label: "Coral Red", swatch: "#EF4444" },
   { id: "purple", label: "Purple", swatch: "#7C3AED" },
   { id: "blue", label: "Sky Blue", swatch: "#33A7F5" },
-];
-
-export const SPLIT_RULE_COLORS = [
-  "#33A7F5",
-  "#2DD4BF",
-  "#1E293B",
-  "#0C4A6E",
-  "#1D4ED8",
-  "#38BDF8",
 ];
 
 export function maskAccountNumber(accountNumber) {

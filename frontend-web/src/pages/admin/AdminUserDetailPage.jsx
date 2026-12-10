@@ -1,0 +1,741 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, useParams } from "react-router";
+import PaySalaryModal from "../../components/admin/PaySalaryModal";
+import SplitExecutionDrawer from "../../components/admin/SplitExecutionDrawer";
+import TransactionDetailsDrawer from "../../components/dashboard/transactions/TransactionDetailsDrawer";
+import { adminService } from "../../services/adminService";
+import { formatNaira } from "../dashboard/dashboardData";
+
+const DETAIL_TABS = [
+  { id: "transactions", label: "Transactions" },
+  { id: "split", label: "Split" },
+  { id: "wallets", label: "Wallets" },
+  { id: "beneficiary", label: "Beneficiary" },
+  { id: "profile", label: "Profile & Verification" },
+];
+
+const ACCENT_CARD = {
+  green: "border-[#D1FADF] bg-[linear-gradient(180deg,#ECFDF3_0%,#FFFFFF_100%)]",
+  red: "border-[#FEE4E2] bg-[linear-gradient(180deg,#FFF1EE_0%,#FFFFFF_100%)]",
+  purple: "border-[#E9D7FE] bg-[linear-gradient(180deg,#F5F0FF_0%,#FFFFFF_100%)]",
+  blue: "border-[#D1E9FF] bg-[linear-gradient(180deg,#EFF8FF_0%,#FFFFFF_100%)]",
+};
+
+export default function AdminUserDetailPage() {
+  const { userId } = useParams();
+  const [detail, setDetail] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [statusNotice, setStatusNotice] = useState("");
+  const [activeTab, setActiveTab] = useState("transactions");
+
+  const [txnSearch, setTxnSearch] = useState("");
+  const [txnTypeFilter, setTxnTypeFilter] = useState("all");
+  const [ruleFilter, setRuleFilter] = useState("all");
+  const [walletSearch, setWalletSearch] = useState("");
+  const [walletDirFilter, setWalletDirFilter] = useState("all");
+  const [benFilter, setBenFilter] = useState("all");
+
+  const [selectedTxn, setSelectedTxn] = useState(null);
+  const [selectedExecution, setSelectedExecution] = useState(null);
+  const [payModalOpen, setPayModalOpen] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const loadDetail = async () => {
+      setLoading(true);
+      setError("");
+      try {
+        const res = await adminService.getUserDetail(userId);
+        if (active) setDetail(res);
+      } catch (err) {
+        if (active) setError(err?.message || "Could not load user profile.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    loadDetail();
+    return () => {
+      active = false;
+    };
+  }, [userId, refreshKey]);
+
+  const handleStatusUpdate = async (payload, message) => {
+    setBusyAction(true);
+    setError("");
+    setStatusNotice("");
+    try {
+      await adminService.updateUserStatus(userId, payload);
+      setRefreshKey((k) => k + 1);
+      setStatusNotice(message);
+    } catch (err) {
+      setError(err?.message || "Failed to update user status.");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const employee = detail?.employee;
+  const stats = detail?.stats;
+
+  const filteredTxns = useMemo(() => {
+    const q = txnSearch.trim().toLowerCase();
+    return (detail?.transactions ?? []).filter((t) => {
+      const matchesType = txnTypeFilter === "all" ? true : t.type === txnTypeFilter;
+      const matchesQ =
+        !q ||
+        t.reference.toLowerCase().includes(q) ||
+        t.destination.toLowerCase().includes(q);
+      return matchesType && matchesQ;
+    });
+  }, [detail?.transactions, txnSearch, txnTypeFilter]);
+
+  const filteredRules = useMemo(() => {
+    return (detail?.splitRules ?? []).filter((r) =>
+      ruleFilter === "all" ? true : r.status === ruleFilter,
+    );
+  }, [detail?.splitRules, ruleFilter]);
+
+  const filteredWalletTxns = useMemo(() => {
+    const q = walletSearch.trim().toLowerCase();
+    return (detail?.walletTransactions ?? []).filter((t) => {
+      const matchesDir =
+        walletDirFilter === "all" ? true : t.direction === walletDirFilter;
+      const matchesQ =
+        !q ||
+        t.reference.toLowerCase().includes(q) ||
+        t.destination.toLowerCase().includes(q);
+      return matchesDir && matchesQ;
+    });
+  }, [detail?.walletTransactions, walletSearch, walletDirFilter]);
+
+  const filteredBeneficiaries = useMemo(() => {
+    return (detail?.beneficiaries ?? []).filter((b) =>
+      benFilter === "all" ? true : b.status === benFilter,
+    );
+  }, [detail?.beneficiaries, benFilter]);
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6 lg:px-10">
+        <div className="h-32 animate-pulse rounded-2xl bg-gray-200" />
+        <div className="h-64 animate-pulse rounded-2xl bg-gray-200" />
+      </div>
+    );
+  }
+
+  if (!employee) {
+    return (
+      <div className="mx-auto max-w-lg px-4 py-16 text-center">
+        <p className="text-sm font-medium text-[#101828]">{error || "Employee not found."}</p>
+        <Link to="/admin/users" className="mt-4 inline-block text-sm font-medium text-[#33A7F5] hover:underline">
+          &larr; Back to Manage Users
+        </Link>
+      </div>
+    );
+  }
+
+  const isSuspended = employee.accountStatus === "suspended";
+
+  return (
+    <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6 lg:px-10">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-medium text-[#101828]">Users</h1>
+        <nav aria-label="Breadcrumb" className="mt-1 text-xs sm:text-sm">
+          <Link to="/admin" className="text-[#33A7F5] hover:underline">
+            Dashboard
+          </Link>
+          <span className="mx-2 text-[#98A2B3]">/</span>
+          <Link to="/admin/users" className="text-[#33A7F5] hover:underline">
+            Manage Users
+          </Link>
+          <span className="mx-2 text-[#98A2B3]">/</span>
+          <span className="text-[#667085]">{employee.fullName}</span>
+        </nav>
+      </div>
+
+      {error && (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs sm:text-sm text-red-700">
+          {error}
+        </div>
+      )}
+      {statusNotice && (
+        <div role="status" className="rounded-xl border border-[#D1E9FF] bg-[#EFF8FF] px-4 py-2.5 text-xs sm:text-sm text-[#0B5A91]">
+          {statusNotice}
+        </div>
+      )}
+
+      {/* User Header Card matching mockups + Admin RBAC actions */}
+      <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[#EAECF0] bg-white p-5 sm:flex-row sm:items-center">
+        <div className="flex items-center gap-4">
+          {employee.avatarUrl ? (
+            <img
+              src={employee.avatarUrl}
+              alt={employee.fullName}
+              className="h-14 w-14 rounded-full object-cover"
+            />
+          ) : (
+            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#1D2939] text-base font-semibold text-white">
+              {employee.avatarInitials}
+            </span>
+          )}
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg sm:text-xl font-semibold text-[#101828]">
+                {employee.fullName}
+              </h2>
+              <span
+                className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                  employee.kycVerified
+                    ? "bg-[#ECFDF3] text-[#027A48]"
+                    : "bg-[#FFFAEB] text-[#B54708]"
+                }`}
+              >
+                {employee.kycVerified ? "Verified" : "Unverified"}
+              </span>
+              {isSuspended && (
+                <span className="rounded-md bg-[#FEF3F2] px-2 py-0.5 text-[11px] font-medium text-[#B42318]">
+                  Suspended
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs sm:text-sm text-[#667085]">
+              {employee.email} &middot; Country: {employee.country} &middot; Joined:{" "}
+              {employee.joinedDateShort}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!employee.kycVerified && (
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={() =>
+                handleStatusUpdate(
+                  { kyc_status: "approved" },
+                  "KYC approved and dedicated salary account provisioned.",
+                )
+              }
+              className="min-h-10 rounded-xl border border-[#027A48]/30 bg-[#ECFDF3] px-3.5 py-2 text-xs font-medium text-[#027A48] hover:bg-[#D1FADF] cursor-pointer"
+            >
+              Approve KYC
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={busyAction}
+            onClick={() =>
+              handleStatusUpdate(
+                { account_status: isSuspended ? "active" : "suspended" },
+                isSuspended ? "User account reactivated." : "User account suspended.",
+              )
+            }
+            className={`min-h-10 rounded-xl border px-3.5 py-2 text-xs font-medium cursor-pointer ${
+              isSuspended
+                ? "border-[#027A48]/30 bg-[#ECFDF3] text-[#027A48]"
+                : "border-red-200 bg-red-50 text-[#B42318]"
+            }`}
+          >
+            {isSuspended ? "Activate Account" : "Suspend Account"}
+          </button>
+
+          <button
+            type="button"
+            disabled={!employee.eligibleForPayin}
+            title={employee.eligibilityReason}
+            onClick={() => setPayModalOpen(true)}
+            className="min-h-10 rounded-xl bg-[#33A7F5] px-4 py-2 text-xs font-medium text-white hover:bg-[#2696e3] disabled:bg-gray-200 disabled:text-gray-500 cursor-pointer"
+          >
+            Pay salary
+          </button>
+        </div>
+      </section>
+
+      {/* 4 User Stat Cards matching mockup */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_90%_18%,rgba(51,167,245,0.08),transparent_55%)] bg-white p-5">
+          <p className="text-xs font-medium text-[#344054]">Active Wallet</p>
+          <p className="mt-2.5 text-2xl font-semibold text-[#101828]">
+            {stats?.activeWallets ?? 0}
+          </p>
+          <p className="mt-2 text-xs text-[#667085]">
+            Cumulative balance: {formatNaira(stats?.cumulativeWalletBalance ?? 0, { decimals: 2 })}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_90%_18%,rgba(51,167,245,0.08),transparent_55%)] bg-white p-5">
+          <p className="text-xs font-medium text-[#344054]">Saved Beneficiaries</p>
+          <p className="mt-2.5 text-2xl font-semibold text-[#101828]">
+            {stats?.savedBeneficiaries ?? 0}
+          </p>
+          <p className="mt-2 text-xs text-[#667085]">
+            Across {stats?.beneficiaryCategories ?? 0} categories
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_90%_18%,rgba(51,167,245,0.08),transparent_55%)] bg-white p-5">
+          <p className="text-xs font-medium text-[#344054]">Active Split Rule</p>
+          <p className="mt-2.5 text-2xl font-semibold text-[#101828]">
+            {stats?.activeSplitRules ?? 0}
+          </p>
+          <p className="mt-2 text-xs text-[#667085]">Configured destinations</p>
+        </div>
+
+        <div className="rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_90%_18%,rgba(51,167,245,0.08),transparent_55%)] bg-white p-5">
+          <p className="text-xs font-medium text-[#344054]">Expected Salary Date</p>
+          <p className="mt-2.5 text-2xl font-semibold text-[#101828]">
+            {stats?.expectedSalaryDate || "28th of month"}
+          </p>
+        </div>
+      </div>
+
+      {/* Sub-Screen Tabs */}
+      <div className="inline-flex max-w-full overflow-x-auto rounded-xl border border-[#EAECF0] bg-white p-1 text-xs no-scrollbar">
+        {DETAIL_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`min-h-10 md:min-h-0 whitespace-nowrap rounded-lg px-3.5 py-2 transition cursor-pointer ${
+              activeTab === tab.id
+                ? "bg-[#F2F4F7] font-semibold text-[#101828]"
+                : "text-[#667085] hover:text-[#101828]"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: Transactions */}
+      {activeTab === "transactions" && (
+        <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-base font-medium text-[#101828]">Financial Activity</h3>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <input
+                type="search"
+                value={txnSearch}
+                onChange={(e) => setTxnSearch(e.target.value)}
+                placeholder="Search"
+                className="min-h-10 md:min-h-0 w-44 rounded-xl border border-[#EAECF0] px-3 py-1.5 text-xs outline-none focus:border-[#33A7F5]"
+              />
+              <div className="inline-flex rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs">
+                {[
+                  { id: "all", label: "All" },
+                  { id: "wallet", label: "Wallet" },
+                  { id: "beneficiary", label: "Beneficiary" },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTxnTypeFilter(t.id)}
+                    className={`rounded-lg px-2.5 py-1 cursor-pointer ${
+                      txnTypeFilter === t.id ? "bg-white font-medium text-[#101828] shadow-xs" : "text-[#667085]"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {filteredTxns.length === 0 ? (
+            <p className="py-10 text-center text-xs text-[#667085]">No transactions recorded yet.</p>
+          ) : (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full min-w-[680px] text-left text-xs">
+                <thead>
+                  <tr className="bg-[#F9FAFB] text-[#667085]">
+                    <th className="rounded-l-lg py-2.5 pl-3">Reference</th>
+                    <th className="py-2.5">Destination</th>
+                    <th className="py-2.5">Category</th>
+                    <th className="py-2.5">Date</th>
+                    <th className="py-2.5">Status</th>
+                    <th className="rounded-r-lg py-2.5 pr-3 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F2F4F7]">
+                  {filteredTxns.map((txn) => (
+                    <tr
+                      key={txn.id}
+                      onClick={() => setSelectedTxn(txn)}
+                      className="hover:bg-[#F9FAFB] cursor-pointer"
+                    >
+                      <td className="py-3 pl-3 font-medium text-[#344054]">{txn.reference}</td>
+                      <td className="py-3 text-[#101828]">{txn.destination}</td>
+                      <td className="py-3">
+                        <span className="rounded-md bg-[#F2F4F7] px-2 py-0.5 text-[11px]">{txn.category}</span>
+                      </td>
+                      <td className="py-3 text-[#667085]">{txn.date}</td>
+                      <td className="py-3">
+                        <span className="rounded-md bg-[#ECFDF3] px-2 py-0.5 text-[11px] font-medium text-[#027A48]">
+                          {txn.status}
+                        </span>
+                      </td>
+                      <td
+                        className={`py-3 pr-3 text-right font-semibold ${
+                          txn.direction === "inflow" ? "text-[#12B76A]" : "text-[#F04438]"
+                        }`}
+                      >
+                        {txn.direction === "inflow"
+                          ? formatNaira(txn.amount, { decimals: 0 })
+                          : `-${formatNaira(txn.amount, { decimals: 0 })}`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 2: Split Rules & Execution Runs */}
+      {activeTab === "split" && (
+        <div className="space-y-5">
+          <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-base font-medium text-[#101828]">All Split Rules</h3>
+              <div className="inline-flex rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs">
+                {["all", "active", "paused"].map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setRuleFilter(s)}
+                    className={`rounded-lg px-2.5 py-1 capitalize cursor-pointer ${
+                      ruleFilter === s ? "bg-white font-medium text-[#101828] shadow-xs" : "text-[#667085]"
+                    }`}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredRules.length === 0 ? (
+              <p className="py-10 text-center text-xs text-[#667085]">No split rules configured.</p>
+            ) : (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full min-w-[640px] text-left text-xs">
+                  <thead>
+                    <tr className="bg-[#F9FAFB] text-[#667085]">
+                      <th className="rounded-l-lg py-2.5 pl-3">Rule Name</th>
+                      <th className="py-2.5">Destination</th>
+                      <th className="py-2.5">Priority</th>
+                      <th className="py-2.5">Method</th>
+                      <th className="py-2.5">Status</th>
+                      <th className="rounded-r-lg py-2.5 pr-3 text-right">Allocated This Month</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F2F4F7]">
+                    {filteredRules.map((rule) => {
+                      const monthly =
+                        rule.method === "percentage"
+                          ? Math.round((employee.salaryAmount * rule.value) / 100)
+                          : rule.value;
+                      return (
+                        <tr key={rule.id}>
+                          <td className="py-3 pl-3 font-medium text-[#101828]">{rule.name}</td>
+                          <td className="py-3 text-[#344054]">{rule.destination}</td>
+                          <td className="py-3 text-[#667085]">P{rule.priority}</td>
+                          <td className="py-3 text-[#101828]">
+                            {rule.method === "percentage"
+                              ? `${rule.value}%`
+                              : formatNaira(rule.value, { decimals: 0 })}
+                          </td>
+                          <td className="py-3 capitalize text-[#344054]">{rule.status}</td>
+                          <td className="py-3 pr-3 text-right font-semibold text-[#101828]">
+                            {formatNaira(monthly, { decimals: 0 })}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
+            <h3 className="text-base font-medium text-[#101828]">Split Execution History</h3>
+            {(detail?.splitExecutions ?? []).length === 0 ? (
+              <p className="py-8 text-center text-xs text-[#667085]">No salary split runs executed yet.</p>
+            ) : (
+              <div className="mt-3 space-y-2.5">
+                {detail.splitExecutions.map((run) => (
+                  <button
+                    key={run.id}
+                    type="button"
+                    onClick={() => setSelectedExecution(run)}
+                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#EAECF0] p-3.5 text-left text-xs hover:bg-[#F9FAFB] cursor-pointer"
+                  >
+                    <div>
+                      <p className="font-semibold text-[#101828]">{run.payId}</p>
+                      <p className="text-[#667085]">{run.date} &middot; {run.sourceLabel}</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-semibold text-[#101828]">
+                        {formatNaira(run.submittedAmount, { decimals: 0 })}
+                      </p>
+                      <span className="text-[11px] text-[#33A7F5]">{run.status} &rsaquo;</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: Wallets */}
+      {activeTab === "wallets" && (
+        <div className="space-y-5 rounded-2xl border border-[#EAECF0] bg-white p-5">
+          {(detail?.wallets ?? []).length === 0 ? (
+            <p className="py-8 text-center text-xs text-[#667085]">No wallets created yet.</p>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              {detail.wallets.map((w) => (
+                <div
+                  key={w.id}
+                  className={`rounded-2xl border p-4 ${ACCENT_CARD[w.accent] ?? ACCENT_CARD.green}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-[#101828]">{w.name}</p>
+                      <p className="text-xs text-[#667085]">{w.category}</p>
+                    </div>
+                    <p className="text-lg font-semibold text-[#101828]">
+                      {formatNaira(w.balance, { decimals: 0 })}
+                    </p>
+                  </div>
+                  <div className="mt-4">
+                    <div className="flex justify-between text-xs text-[#475467]">
+                      <span>Target: {w.targetAmount > 0 ? formatNaira(w.targetAmount, { decimals: 0 }) : "None"}</span>
+                      <span className="font-semibold text-[#101828]">{w.progressPercent}%</span>
+                    </div>
+                    <div className="mt-1.5 h-2 w-full rounded-full bg-[#ECEFF3]">
+                      <div
+                        className="h-full rounded-full bg-[#101828]"
+                        style={{ width: `${w.progressPercent}%` }}
+                      />
+                    </div>
+                  </div>
+                  <p className="mt-3 text-[11px] text-[#667085]">Created: {w.createdAt}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="border-t border-[#F2F4F7] pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-sm sm:text-base font-medium text-[#101828]">All Wallet Activity</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="search"
+                  value={walletSearch}
+                  onChange={(e) => setWalletSearch(e.target.value)}
+                  placeholder="Search"
+                  className="rounded-xl border border-[#EAECF0] px-3 py-1.5 text-xs outline-none"
+                />
+                <div className="inline-flex rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs">
+                  {[
+                    { id: "all", label: "All" },
+                    { id: "inflow", label: "Money in" },
+                    { id: "outflow", label: "Money out" },
+                  ].map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => setWalletDirFilter(d.id)}
+                      className={`rounded-lg px-2.5 py-1 cursor-pointer ${
+                        walletDirFilter === d.id ? "bg-white font-medium text-[#101828] shadow-xs" : "text-[#667085]"
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {filteredWalletTxns.length === 0 ? (
+              <p className="py-8 text-center text-xs text-[#667085]">No wallet activity yet.</p>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full min-w-[600px] text-left text-xs">
+                  <thead>
+                    <tr className="bg-[#F9FAFB] text-[#667085]">
+                      <th className="py-2.5 pl-3">Reference</th>
+                      <th className="py-2.5">Destination</th>
+                      <th className="py-2.5">Date</th>
+                      <th className="py-2.5 pr-3 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F2F4F7]">
+                    {filteredWalletTxns.map((t) => (
+                      <tr key={t.id} onClick={() => setSelectedTxn(t)} className="hover:bg-[#F9FAFB] cursor-pointer">
+                        <td className="py-3 pl-3 font-medium">{t.reference}</td>
+                        <td className="py-3">{t.destination}</td>
+                        <td className="py-3 text-[#667085]">{t.date}</td>
+                        <td className="py-3 pr-3 text-right font-semibold text-[#101828]">
+                          {formatNaira(t.amount, { decimals: 0 })}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: Beneficiary */}
+      {activeTab === "beneficiary" && (
+        <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-base font-medium text-[#101828]">All Beneficiary</h3>
+            <div className="inline-flex rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs">
+              {["all", "active", "paused"].map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setBenFilter(s)}
+                  className={`rounded-lg px-2.5 py-1 capitalize cursor-pointer ${
+                    benFilter === s ? "bg-white font-medium text-[#101828] shadow-xs" : "text-[#667085]"
+                  }`}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredBeneficiaries.length === 0 ? (
+            <p className="py-10 text-center text-xs text-[#667085]">No beneficiaries saved yet.</p>
+          ) : (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full min-w-[640px] text-left text-xs">
+                <thead>
+                  <tr className="bg-[#F9FAFB] text-[#667085]">
+                    <th className="rounded-l-lg py-2.5 pl-3">Recipient / Entity</th>
+                    <th className="py-2.5">Bank Name</th>
+                    <th className="py-2.5">Account Number</th>
+                    <th className="py-2.5">Category</th>
+                    <th className="py-2.5">Next split</th>
+                    <th className="rounded-r-lg py-2.5 pr-3 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F2F4F7]">
+                  {filteredBeneficiaries.map((b) => (
+                    <tr key={b.id}>
+                      <td className="py-3 pl-3 font-medium text-[#101828]">{b.name}</td>
+                      <td className="py-3">{b.bankName}</td>
+                      <td className="py-3">*****{String(b.accountNumber).slice(-4)}</td>
+                      <td className="py-3">{b.category}</td>
+                      <td className="py-3">{b.nextSplit}</td>
+                      <td className="py-3 pr-3 text-right capitalize">{b.status}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 5: Profile & Verification */}
+      {activeTab === "profile" && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="lg:col-span-4 space-y-4 rounded-2xl border border-[#EAECF0] bg-white p-5">
+            <h3 className="text-sm font-medium text-[#101828]">Account Details</h3>
+            <div className="rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-4 space-y-2 text-xs">
+              <p className="text-[#667085]">Account Number:</p>
+              <p className="text-2xl font-semibold tracking-tight text-[#101828]">
+                {detail.profileVerification.accountNumber}
+              </p>
+              <p className="text-[#667085]">
+                Account Name: <strong className="text-[#101828]">{detail.profileVerification.accountName}</strong>
+              </p>
+              <p className="text-[#667085]">
+                Bank Name: <strong className="text-[#101828]">{detail.profileVerification.bankName}</strong>
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[#EAECF0] p-4 space-y-2.5 text-xs">
+              <h4 className="font-medium text-[#101828]">Other Details</h4>
+              <p className="text-[#667085]">
+                Salary Amount: <strong className="block text-[#101828]">{formatNaira(detail.profileVerification.salaryAmount, { decimals: 0 })}</strong>
+              </p>
+              <p className="text-[#667085]">
+                Phone Number: <strong className="block text-[#101828]">{detail.profileVerification.maskedPhone}</strong>
+              </p>
+              <p className="text-[#667085]">
+                Government ID / BVN / NIN: <strong className="block text-[#101828]">{detail.profileVerification.maskedGovernmentId}</strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="lg:col-span-8 rounded-2xl border border-[#EAECF0] bg-white p-5">
+            <h3 className="text-base font-medium text-[#101828]">
+              KYC Verification Checklist:
+            </h3>
+            <div className="mt-4 space-y-3">
+              {detail.profileVerification.kycChecklist.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EAECF0] p-4 text-xs"
+                >
+                  <div>
+                    <p className="text-sm font-medium text-[#101828]">{item.label}</p>
+                    <p className="mt-1 text-[#667085]">Submitted: {item.submittedDate}</p>
+                  </div>
+                  <div className="text-right">
+                    <span
+                      className={`inline-block rounded-md px-2.5 py-0.5 text-[11px] font-medium ${
+                        item.status === "Approved"
+                          ? "bg-[#ECFDF3] text-[#027A48]"
+                          : "bg-[#FFFAEB] text-[#B54708]"
+                      }`}
+                    >
+                      {item.status}
+                    </span>
+                    {item.verifiedBy && (
+                      <p className="mt-1 text-[11px] text-[#667085]">by: {item.verifiedBy}</p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <TransactionDetailsDrawer
+        transaction={selectedTxn}
+        onClose={() => setSelectedTxn(null)}
+      />
+      <SplitExecutionDrawer
+        execution={selectedExecution}
+        onClose={() => setSelectedExecution(null)}
+      />
+      {payModalOpen && (
+        <PaySalaryModal
+          key={employee.id}
+          isOpen={payModalOpen}
+          employee={employee}
+          activeRules={(detail?.splitRules ?? []).filter((r) => r.status === "active")}
+          onClose={() => setPayModalOpen(false)}
+          onExecuted={() => setRefreshKey((k) => k + 1)}
+        />
+      )}
+    </div>
+  );
+}

@@ -11,35 +11,48 @@ export default function Dashboard() {
 
   const [dashboardState, setDashboardState] = useState(null);
   const [banks, setBanks] = useState([]);
+  const [cashFlowPeriod, setCashFlowPeriod] = useState("6m");
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const loadDashboardData = useCallback(async () => {
+  const loadDashboardData = useCallback(async (period = "6m") => {
     const [summary, banksRes] = await Promise.all([
-      dashboardService.getSummary(),
+      dashboardService.getSummary({ period }),
       destinationsService.listBanks().catch(() => ({ banks: [] })),
     ]);
     return { summary, banksRes };
   }, []);
 
-  const refreshDashboard = useCallback(async () => {
-    setLoadError("");
-    try {
-      const { summary, banksRes } = await loadDashboardData();
-      setDashboardState(summary);
-      if (summary?.user) {
-        setAuthUser(summary.user);
+  const refreshDashboard = useCallback(
+    async (periodOverride) => {
+      const targetPeriod = periodOverride || cashFlowPeriod;
+      setLoadError("");
+      try {
+        const { summary, banksRes } = await loadDashboardData(targetPeriod);
+        setDashboardState(summary);
+        if (summary?.user) {
+          setAuthUser(summary.user);
+        }
+        if (banksRes?.banks) {
+          setBanks(banksRes.banks.map((b) => b.name));
+        }
+      } catch (err) {
+        setLoadError(err?.message || "Unable to load dashboard data.");
+      } finally {
+        setIsLoading(false);
       }
-      if (banksRes?.banks) {
-        setBanks(banksRes.banks.map((b) => b.name));
-      }
-    } catch (err) {
-      setLoadError(err?.message || "Unable to load dashboard data.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [loadDashboardData, setAuthUser]);
+    },
+    [cashFlowPeriod, loadDashboardData, setAuthUser],
+  );
+
+  const changeCashFlowPeriod = useCallback(
+    async (nextPeriod) => {
+      setCashFlowPeriod(nextPeriod);
+      await refreshDashboard(nextPeriod);
+    },
+    [refreshDashboard],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -210,6 +223,8 @@ export default function Dashboard() {
               banks,
               searchQuery,
               setSearchQuery,
+              cashFlowPeriod,
+              changeCashFlowPeriod,
               refreshDashboard,
               addWallet,
               deleteWallet,

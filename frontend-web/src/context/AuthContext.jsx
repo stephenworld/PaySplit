@@ -12,6 +12,7 @@ import {
   setAuthToken,
 } from "../lib/apiClient";
 import { authService } from "../services/authService";
+import { adminService } from "../services/adminService";
 
 const AuthContext = createContext(null);
 
@@ -57,6 +58,18 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (credentials) => {
     const res = await authService.login(credentials);
+    if (res?.accessToken) {
+      setAuthToken(res.accessToken);
+    }
+    if (res?.user) {
+      setUser(res.user);
+    }
+    setSessionExpired(false);
+    return res;
+  }, []);
+
+  const adminLogin = useCallback(async (credentials) => {
+    const res = await adminService.login(credentials);
     if (res?.accessToken) {
       setAuthToken(res.accessToken);
     }
@@ -123,6 +136,7 @@ export function AuthProvider({ children }) {
       isLoading,
       sessionExpired,
       login,
+      adminLogin,
       signup,
       verifyOtp,
       resendOtp,
@@ -136,6 +150,7 @@ export function AuthProvider({ children }) {
       isLoading,
       sessionExpired,
       login,
+      adminLogin,
       signup,
       verifyOtp,
       resendOtp,

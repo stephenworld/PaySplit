@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, useOutletContext } from "react-router";
 import TransactionDetailsDrawer from "../../../components/dashboard/transactions/TransactionDetailsDrawer";
 import { transactionsService } from "../../../services/transactionsService";
 import { formatNaira } from "../dashboardData";
@@ -58,9 +58,16 @@ function getAmountPresentation(txn) {
 }
 
 export default function Transactions() {
+  const outletCtx = useOutletContext();
+  const wallets = outletCtx?.dashboardState?.wallets ?? [];
+  const beneficiaries = outletCtx?.dashboardState?.beneficiaries ?? [];
+
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [destinationFilter, setDestinationFilter] = useState("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
 
@@ -73,6 +80,13 @@ export default function Transactions() {
   const [selectedTxn, setSelectedTxn] = useState(null);
   const [exportMessage, setExportMessage] = useState("");
 
+  const parsedWalletId = destinationFilter.startsWith("wallet:")
+    ? Number(destinationFilter.split(":")[1])
+    : undefined;
+  const parsedBeneficiaryId = destinationFilter.startsWith("beneficiary:")
+    ? Number(destinationFilter.split(":")[1])
+    : undefined;
+
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -83,6 +97,10 @@ export default function Transactions() {
           search,
           type: typeFilter,
           status: statusFilter,
+          walletId: parsedWalletId,
+          beneficiaryId: parsedBeneficiaryId,
+          dateFrom,
+          dateTo,
           page: currentPage,
           limit: PAGE_SIZE,
         })
@@ -106,7 +124,7 @@ export default function Transactions() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [search, typeFilter, statusFilter, currentPage]);
+  }, [search, typeFilter, statusFilter, parsedWalletId, parsedBeneficiaryId, dateFrom, dateTo, currentPage]);
 
   const handleExportCsv = async () => {
     try {
@@ -114,12 +132,35 @@ export default function Transactions() {
         search,
         type: typeFilter,
         status: statusFilter,
+        walletId: parsedWalletId,
+        beneficiaryId: parsedBeneficiaryId,
+        dateFrom,
+        dateTo,
         filename: "paysplit-transactions.csv",
       });
       setExportMessage("Transaction statement downloaded as CSV.");
       window.setTimeout(() => setExportMessage(""), 3000);
     } catch (err) {
       setError(err?.message || "Unable to export statement CSV.");
+    }
+  };
+
+  const handleExportPdf = async () => {
+    try {
+      await transactionsService.exportPdf({
+        search,
+        type: typeFilter,
+        status: statusFilter,
+        walletId: parsedWalletId,
+        beneficiaryId: parsedBeneficiaryId,
+        dateFrom,
+        dateTo,
+        filename: "paysplit-statement.pdf",
+      });
+      setExportMessage("Transaction statement downloaded as PDF.");
+      window.setTimeout(() => setExportMessage(""), 3000);
+    } catch (err) {
+      setError(err?.message || "Unable to export statement PDF.");
     }
   };
 
@@ -139,27 +180,37 @@ export default function Transactions() {
           </nav>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          className="inline-flex items-center gap-2 rounded-xl bg-[#33A7F5] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] cursor-pointer"
-        >
-          <svg
-            className="h-4 w-4"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            aria-hidden="true"
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-2 rounded-xl border border-[#EAECF0] bg-white px-4 py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] cursor-pointer"
           >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M12 16V4m0 0l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"
-            />
-          </svg>
-          <span>Export Statement CSV</span>
-        </button>
+            <span>Export CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#33A7F5] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] cursor-pointer"
+          >
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M12 16V4m0 0l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"
+              />
+            </svg>
+            <span>Export Statement PDF</span>
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -194,7 +245,12 @@ export default function Transactions() {
               className="md:hidden inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3.5 text-xs font-medium text-[#344054] cursor-pointer"
             >
               <span>Filters</span>
-              {(statusFilter !== "all" || typeFilter !== "all" || search.trim()) && (
+              {(statusFilter !== "all" ||
+                typeFilter !== "all" ||
+                destinationFilter !== "all" ||
+                dateFrom ||
+                dateTo ||
+                search.trim()) && (
                 <span className="h-2 w-2 rounded-full bg-[#33A7F5]" />
               )}
             </button>
@@ -246,6 +302,53 @@ export default function Transactions() {
               <option value="Pending">Pending</option>
               <option value="Failed">Failed</option>
             </select>
+
+            <label className="sr-only" htmlFor="txn-destination-filter">
+              Filter by destination
+            </label>
+            <select
+              id="txn-destination-filter"
+              value={destinationFilter}
+              onChange={(e) => {
+                setDestinationFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="min-h-11 md:min-h-0 w-full sm:w-auto rounded-xl border border-[#EAECF0] bg-white px-3 md:px-2.5 py-2 md:py-1.5 text-base md:text-xs text-[#344054] outline-none transition focus:border-[#33A7F5] cursor-pointer"
+            >
+              <option value="all">All Destinations</option>
+              {wallets.map((w) => (
+                <option key={`w-${w.id}`} value={`wallet:${w.id}`}>
+                  Wallet: {w.name}
+                </option>
+              ))}
+              {beneficiaries.map((b) => (
+                <option key={`b-${b.id}`} value={`beneficiary:${b.id}`}>
+                  Beneficiary: {b.name}
+                </option>
+              ))}
+            </select>
+
+            <input
+              type="date"
+              aria-label="Date from"
+              value={dateFrom}
+              onChange={(e) => {
+                setDateFrom(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="min-h-11 md:min-h-0 w-full sm:w-auto rounded-xl border border-[#EAECF0] bg-white px-3 md:px-2.5 py-2 md:py-1.5 text-base md:text-xs text-[#344054] outline-none transition focus:border-[#33A7F5]"
+            />
+
+            <input
+              type="date"
+              aria-label="Date to"
+              value={dateTo}
+              onChange={(e) => {
+                setDateTo(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="min-h-11 md:min-h-0 w-full sm:w-auto rounded-xl border border-[#EAECF0] bg-white px-3 md:px-2.5 py-2 md:py-1.5 text-base md:text-xs text-[#344054] outline-none transition focus:border-[#33A7F5]"
+            />
 
             <div
               role="tablist"
@@ -485,14 +588,11 @@ export default function Transactions() {
         onClose={() => setSelectedTxn(null)}
         onExportReceipt={async (txn) => {
           try {
-            await transactionsService.exportCsv({
-              search: txn.reference,
-              filename: `${txn.reference.toLowerCase()}.csv`,
-            });
-            setExportMessage(`Exported receipt ${txn.reference}.`);
+            await transactionsService.downloadReceipt(txn);
+            setExportMessage(`Downloaded PDF receipt for ${txn.reference}.`);
             window.setTimeout(() => setExportMessage(""), 3000);
           } catch (err) {
-            setError(err?.message || "Unable to export receipt.");
+            setError(err?.message || "Unable to download receipt.");
           }
         }}
       />

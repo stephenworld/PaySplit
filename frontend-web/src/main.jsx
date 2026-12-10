@@ -13,12 +13,45 @@ import Destinations from "./pages/dashboard/destinations/page.jsx";
 import SplitRules from "./pages/dashboard/split-rules/page.jsx";
 import Profile from "./pages/dashboard/profile-settings/page.jsx";
 import Analytics from "./pages/dashboard/analytics/page.jsx";
+import AdminRoute from "./components/auth/AdminRoute.jsx";
+import AdminLoginPage from "./pages/admin/AdminLoginPage.jsx";
+import AdminLayout from "./pages/admin/AdminLayout.jsx";
+import AdminOverviewPage from "./pages/admin/AdminOverviewPage.jsx";
+import AdminUsersPage from "./pages/admin/AdminUsersPage.jsx";
+import AdminUserDetailPage from "./pages/admin/AdminUserDetailPage.jsx";
+import AdminTransactionsPage from "./pages/admin/AdminTransactionsPage.jsx";
+import AdminDestinationsPage from "./pages/admin/AdminDestinationsPage.jsx";
+import AdminAuditLogsPage from "./pages/admin/AdminAuditLogsPage.jsx";
+import AdminSettingsPage from "./pages/admin/AdminSettingsPage.jsx";
 
 const router = createBrowserRouter([
   {
     Component: LandingPage,
     path: "/",
     errorElement: <RouteFallback />,
+  },
+  {
+    path: "/admin/login",
+    Component: AdminLoginPage,
+    errorElement: <RouteFallback />,
+  },
+  {
+    path: "admin",
+    element: (
+      <AdminRoute>
+        <AdminLayout />
+      </AdminRoute>
+    ),
+    errorElement: <RouteFallback />,
+    children: [
+      { index: true, Component: AdminOverviewPage },
+      { path: "users", Component: AdminUsersPage },
+      { path: "users/:userId", Component: AdminUserDetailPage },
+      { path: "transactions", Component: AdminTransactionsPage },
+      { path: "destinations", Component: AdminDestinationsPage },
+      { path: "audit-logs", Component: AdminAuditLogsPage },
+      { path: "settings", Component: AdminSettingsPage },
+    ],
   },
   {
     element: (
