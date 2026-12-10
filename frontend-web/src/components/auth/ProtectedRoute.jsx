@@ -5,7 +5,7 @@ import { useAuth } from "../../context/AuthContext";
  * Guards authenticated routes, preserving target path and restoring sessions cleanly.
  */
 export default function ProtectedRoute({ children }) {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, sessionExpired } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
@@ -20,9 +20,10 @@ export default function ProtectedRoute({ children }) {
   }
 
   if (!isAuthenticated) {
+    const expiredParam = sessionExpired ? "&reason=expired" : "";
     return (
       <Navigate
-        to={`/?auth=login&next=${encodeURIComponent(location.pathname)}`}
+        to={`/?auth=login&next=${encodeURIComponent(location.pathname)}${expiredParam}`}
         replace
       />
     );

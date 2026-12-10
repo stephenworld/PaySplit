@@ -9,10 +9,18 @@ export default function LandingPage() {
   const [authStep, setAuthStep] = useState(null);
   const nextPath = searchParams.get("next") || "/dashboard";
   const activeAuthStep = authStep ?? searchParams.get("auth");
+  const sessionExpiredNotice =
+    !authStep && searchParams.get("reason") === "expired"
+      ? "Your session has expired. Please sign in again."
+      : "";
 
   const handleCloseModal = () => {
     setAuthStep(null);
-    if (searchParams.has("auth") || searchParams.has("next")) {
+    if (
+      searchParams.has("auth") ||
+      searchParams.has("next") ||
+      searchParams.has("reason")
+    ) {
       setSearchParams({}, { replace: true });
     }
   };
@@ -90,6 +98,7 @@ export default function LandingPage() {
           key={activeAuthStep}
           initialMode={activeAuthStep}
           nextPath={nextPath}
+          error={sessionExpiredNotice}
           onClose={handleCloseModal}
         />
       )}

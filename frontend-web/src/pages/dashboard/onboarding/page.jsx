@@ -35,7 +35,6 @@ export default function Onboarding() {
 
   const [stepIndex, setStepIndex] = useState(0);
   const [verifyOtpOpen, setVerifyOtpOpen] = useState(false);
-  const [devOtp, setDevOtp] = useState("");
   const [approvedModalOpen, setApprovedModalOpen] = useState(false);
   const [activeMethodLabel, setActiveMethodLabel] = useState("BVN");
 
@@ -68,19 +67,17 @@ export default function Onboarding() {
 
   const handleInitiateIdentity = async (method) => {
     setActiveMethodLabel(method.shortLabel);
-    const res = await onboardingService.initiateIdentity({
+    await onboardingService.initiateIdentity({
       region: draft.region,
       method: draft.method,
       idNumber: draft.idNumber,
     });
-    setDevOtp(res?.devOtp || "");
     setVerifyOtpOpen(true);
   };
 
   const handleVerifyIdentityCode = async (code) => {
     await onboardingService.verifyIdentityOtp({ code });
     setVerifyOtpOpen(false);
-    setDevOtp("");
     setStepIndex(2);
   };
 
@@ -124,11 +121,10 @@ export default function Onboarding() {
               type="button"
               onClick={handlePrevious}
               disabled={stepIndex === 0}
-              className={`inline-flex items-center gap-1.5 font-medium transition ${
-                stepIndex === 0
+              className={`inline-flex items-center gap-1.5 font-medium transition ${stepIndex === 0
                   ? "text-[#98A2B3] cursor-not-allowed"
                   : "text-[#344054] hover:text-[#101828] cursor-pointer"
-              }`}
+                }`}
             >
               <span aria-hidden="true">&lsaquo;</span>
               <span>Previous</span>
@@ -172,7 +168,6 @@ export default function Onboarding() {
         isOpen={verifyOtpOpen}
         methodLabel={activeMethodLabel}
         verificationTarget={user?.email || maskPhone(draft.phone)}
-        devOtp={devOtp}
         onClose={() => setVerifyOtpOpen(false)}
         onVerifyCode={handleVerifyIdentityCode}
         onResendCode={() =>

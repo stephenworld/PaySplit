@@ -3,6 +3,26 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
+def _load_dotenv(env_path: Path) -> None:
+    """Load key=value pairs from a local .env file without overriding OS env vars."""
+    if os.getenv("PAYSPLIT_DISABLE_DOTENV") == "1" or not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+            value = value[1:-1]
+        if key:
+            os.environ.setdefault(key, value)
+
+
+_load_dotenv(BASE_DIR / ".env")
+
 PAYSPLIT_ENV = (
     os.getenv("PAYSPLIT_ENV")
     or os.getenv("RAILWAY_ENVIRONMENT_NAME")
@@ -15,30 +35,6 @@ def is_dev_env() -> bool:
     """Return True only when running in a local/test environment."""
     return PAYSPLIT_ENV.lower() in DEV_ENVS
 
-SECRET_KEY = os.getenv(
-    "PAYSPLIT_SECRET_KEY",
-    "paysplit-dev-only-secret-key-change-in-production-32bytes",
-)
-JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("PAYSPLIT_TOKEN_EXPIRE_MINUTES", "1440"))
-
-_volume_dir = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
-_default_db = Path(_volume_dir) / "paysplit.db" if _volume_dir else BASE_DIR / "paysplit.db"
-DATABASE_PATH = Path(os.getenv("PAYSPLIT_DB_PATH", str(_default_db)))
-
-_raw_origins = os.getenv(
-    "PAYSPLIT_CORS_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173,https://paysplit-pi.vercel.app",
-)
-CORS_ORIGINS = [origin.strip() for origin in _raw_origins.split(",") if origin.strip()]
-CORS_ORIGIN_REGEX = os.getenv(
-    "PAYSPLIT_CORS_ORIGIN_REGEX",
-    r"^https://.*\.vercel\.app$",
-)
-
-DEFAULT_PROD_FRONTEND_URL = "https://paysplit-pi.vercel.app"
-DEFAULT_BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
-
 
 def _clean_env(name: str, default: str = "") -> str:
     """Read an env var and strip whitespace plus accidental surrounding quotes."""
@@ -46,6 +42,33 @@ def _clean_env(name: str, default: str = "") -> str:
     if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
         value = value[1:-1].strip()
     return value
+
+
+DEV_DEFAULT_SECRET_KEY = "paysplit-dev-only-secret-key-change-in-production-32bytes"
+SECRET_KEY = _clean_env("PAYSPLIT_SECRET_KEY", DEV_DEFAULT_SECRET_KEY)
+JWT_ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("PAYSPLIT_TOKEN_EXPIRE_MINUTES", "1440"))
+
+_volume_dir = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
+_default_db = Path(_volume_dir) / "paysplit.db" if _volume_dir else BASE_DIR / "paysplit.db"
+DATABASE_PATH = Path(os.getenv("PAYSPLIT_DB_PATH", str(_default_db)))
+
+DEFAULT_PROD_FRONTEND_URL = "https://paysplit-pi.vercel.app"
+_default_cors_origins = (
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
+    if is_dev_env()
+    else DEFAULT_PROD_FRONTEND_URL
+)
+_raw_origins = os.getenv("PAYSPLIT_CORS_ORIGINS", _default_cors_origins)
+CORS_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in _raw_origins.split(",")
+    if origin.strip() and origin.strip() != "*"
+]
+_raw_origin_regex = _clean_env("PAYSPLIT_CORS_ORIGIN_REGEX", "")
+CORS_ORIGIN_REGEX = _raw_origin_regex or None
+
+DEFAULT_BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
 
 
 def normalize_brevo_api_url(raw_url: str) -> str:
@@ -85,3 +108,42 @@ def get_frontend_url() -> str:
         ):
             return DEFAULT_PROD_FRONTEND_URL
     return url or "http://localhost:5173"
+
+
+def validate_startup_config() -> list[str]:
+    """Validate security-critical and operational settings for non-dev environments.
+
+    Raises RuntimeError when fatal security config (such as default JWT secret or
+    missing explicit CORS origin) is detected outside development. Returns a list of
+    non-fatal operational warnings (such as missing volume mount or email setup).
+    """
+    if is_dev_env():
+        return []
+
+    fatal_errors: list[str] = []
+    warnings: list[str] = []
+
+    if not SECRET_KEY or SECRET_KEY == DEV_DEFAULT_SECRET_KEY or len(SECRET_KEY) < 32:
+        fatal_errors.append(
+            "PAYSPLIT_SECRET_KEY must be set to a unique secret of at least 32 characters in production."
+        )
+
+    if not CORS_ORIGINS and not CORS_ORIGIN_REGEX:
+        fatal_errors.append(
+            "PAYSPLIT_CORS_ORIGINS must include at least one explicit frontend origin in production."
+        )
+
+    if not os.getenv("RAILWAY_VOLUME_MOUNT_PATH"):
+        warnings.append(
+            f"RAILWAY_VOLUME_MOUNT_PATH is not set; SQLite database at {DATABASE_PATH} will not persist across redeploys."
+        )
+
+    if not BREVO_API_KEY or not EMAIL_FROM:
+        warnings.append(
+            "BREVO_API_KEY or EMAIL_FROM is missing; email verification endpoints will return HTTP 503 until configured."
+        )
+
+    if fatal_errors:
+        raise RuntimeError("Invalid production configuration: " + " ".join(fatal_errors))
+
+    return warnings

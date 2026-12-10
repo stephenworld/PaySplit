@@ -13,7 +13,6 @@ export function VerifyIdentityOtpModal({
   methodLabel = "BVN",
   maskedPhone = "",
   verificationTarget = "",
-  devOtp = "",
   onClose,
   onVerifyCode,
   onResendCode,
@@ -68,16 +67,16 @@ export function VerifyIdentityOtpModal({
       const res = await onResendCode?.();
       setDigits(EMPTY_OTP());
       setCooldown(30);
-      const hint = res?.devOtp ? ` (Dev OTP: ${res.devOtp})` : "";
-      setStatusMessage(`A new verification code has been sent.${hint}`);
+      setStatusMessage(
+        res?.message
+          ? String(res.message)
+          : "A new verification code has been sent.",
+      );
       firstInputRef.current?.focus();
     } catch (err) {
       setError(err?.message || "Unable to resend verification code.");
     }
   };
-
-  const activeStatus =
-    statusMessage || (devOtp ? `Verification code sent. (Dev OTP: ${devOtp})` : "");
 
   return (
     <Modal
@@ -99,7 +98,7 @@ export function VerifyIdentityOtpModal({
       </div>
 
       <AuthAlert variant="error" message={error} />
-      <AuthAlert variant="success" message={activeStatus} />
+      <AuthAlert variant="success" message={statusMessage} />
 
       <form onSubmit={handleSubmit} noValidate className="mt-6">
         <OtpInput

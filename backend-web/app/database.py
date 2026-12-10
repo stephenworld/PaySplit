@@ -44,10 +44,25 @@ DEFAULT_NOTIFICATION_PREFS = [
 
 def get_connection() -> sqlite3.Connection:
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DATABASE_PATH), check_same_thread=False)
+    conn = sqlite3.connect(str(DATABASE_PATH), check_same_thread=False, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL;")
+    except sqlite3.OperationalError:
+        pass
     return conn
+
+
+def check_db_health() -> bool:
+    """Verify the SQLite database responds to a lightweight read query."""
+    try:
+        with db_session() as conn:
+            conn.execute("SELECT 1").fetchone()
+        return True
+    except sqlite3.Error:
+        return False
 
 
 @contextmanager

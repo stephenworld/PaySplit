@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { AuthProvider } from "./context/AuthContext.jsx";
 import ProtectedRoute from "./components/auth/ProtectedRoute.jsx";
+import RouteFallback from "./components/RouteFallback.jsx";
 import LandingPage from "./pages/landing-page/page.jsx";
 import Dashboard from "./pages/dashboard/page.jsx";
 import DashboardHome from "./pages/dashboard/home/page.jsx";
@@ -17,6 +18,7 @@ const router = createBrowserRouter([
   {
     Component: LandingPage,
     path: "/",
+    errorElement: <RouteFallback />,
   },
   {
     element: (
@@ -25,6 +27,7 @@ const router = createBrowserRouter([
       </ProtectedRoute>
     ),
     path: "dashboard",
+    errorElement: <RouteFallback />,
     children: [
       { index: true, Component: DashboardHome },
       { path: "onboarding", Component: Onboarding },
@@ -34,6 +37,10 @@ const router = createBrowserRouter([
       { path: "profile", Component: Profile },
       { path: "analytics", Component: Analytics },
     ],
+  },
+  {
+    path: "*",
+    element: <RouteFallback notFound />,
   },
 ]);
 

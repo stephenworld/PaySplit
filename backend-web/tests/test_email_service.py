@@ -23,6 +23,9 @@ class BrevoEmailServiceTestCase(unittest.TestCase):
         self._orig_name = config.EMAIL_FROM_NAME
         self._orig_frontend = config.FRONTEND_URL
         self._orig_url = config.BREVO_API_URL
+        self._orig_secret = config.SECRET_KEY
+        self._orig_cors = config.CORS_ORIGINS
+        self._orig_cors_regex = config.CORS_ORIGIN_REGEX
 
     def tearDown(self):
         config.PAYSPLIT_ENV = self._orig_env
@@ -31,6 +34,9 @@ class BrevoEmailServiceTestCase(unittest.TestCase):
         config.EMAIL_FROM_NAME = self._orig_name
         config.FRONTEND_URL = self._orig_frontend
         config.BREVO_API_URL = self._orig_url
+        config.SECRET_KEY = self._orig_secret
+        config.CORS_ORIGINS = self._orig_cors
+        config.CORS_ORIGIN_REGEX = self._orig_cors_regex
 
     def test_skips_in_development_when_unconfigured(self):
         config.PAYSPLIT_ENV = "development"
@@ -81,6 +87,21 @@ class BrevoEmailServiceTestCase(unittest.TestCase):
             config.normalize_brevo_api_url("https://api.brevo.com/v3/"),
             "https://api.brevo.com/v3/smtp/email",
         )
+
+    def test_validate_startup_config_rejects_default_secret_in_production(self):
+        config.PAYSPLIT_ENV = "production"
+        config.SECRET_KEY = config.DEV_DEFAULT_SECRET_KEY
+        config.CORS_ORIGINS = ["https://paysplit-pi.vercel.app"]
+        config.CORS_ORIGIN_REGEX = None
+
+        with self.assertRaises(RuntimeError):
+            config.validate_startup_config()
+
+        config.SECRET_KEY = "a" * 32
+        config.BREVO_API_KEY = "xkeysib-test-key"
+        config.EMAIL_FROM = "noreply@paysplit.app"
+        warnings = config.validate_startup_config()
+        self.assertIsInstance(warnings, list)
 
     @patch("app.services.email_service.requests.post")
     def test_sends_brevo_http_request_with_expected_payload(self, mock_post):

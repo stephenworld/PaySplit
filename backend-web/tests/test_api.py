@@ -23,12 +23,17 @@ class PaySplitApiTestCase(unittest.TestCase):
         cls.db_path = Path(cls.temp_dir.name) / "test_paysplit.db"
         os.environ["PAYSPLIT_DB_PATH"] = str(cls.db_path)
         os.environ["PAYSPLIT_ENV"] = "development"
+        os.environ["PAYSPLIT_DISABLE_DOTENV"] = "1"
 
         from app import config, database
         from app.main import app
 
         config.DATABASE_PATH = cls.db_path
         database.DATABASE_PATH = cls.db_path
+        cls._orig_brevo_key = config.BREVO_API_KEY
+        cls._orig_email_from = config.EMAIL_FROM
+        config.BREVO_API_KEY = ""
+        config.EMAIL_FROM = ""
         database.init_db()
 
         cls.port = _find_free_port()
@@ -50,6 +55,10 @@ class PaySplitApiTestCase(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        from app import config
+
+        config.BREVO_API_KEY = cls._orig_brevo_key
+        config.EMAIL_FROM = cls._orig_email_from
         cls.server.should_exit = True
         cls.thread.join(timeout=3)
         cls.temp_dir.cleanup()
@@ -302,6 +311,11 @@ class PaySplitApiTestCase(unittest.TestCase):
             timeout=5,
         )
         self.assertEqual(login_res.status_code, 200)
+
+        for health_path in ("/health", "/api/health"):
+            health_res = requests.get(f"{self.base_url}{health_path}", timeout=5)
+            self.assertEqual(health_res.status_code, 200)
+            self.assertEqual(health_res.json(), {"status": "ok", "database": "ok"})
 
 
 if __name__ == "__main__":

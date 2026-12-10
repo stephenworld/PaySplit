@@ -300,9 +300,7 @@ export default function AuthModal({
     if (requiresVerification) {
       setOtp(EMPTY_OTP());
       switchMode("verify");
-      if (data && typeof data === "object" && data.devOtp) {
-        setStatusMessage(`Verification code sent. (Dev OTP: ${data.devOtp})`);
-      } else if (data && typeof data === "object" && data.message) {
+      if (data && typeof data === "object" && data.message) {
         setStatusMessage(String(data.message));
       }
       return;
@@ -330,12 +328,8 @@ export default function AuthModal({
     if (!ok) return;
 
     setForgotSent(true);
-    const devHint =
-      data && typeof data === "object" && data.devOtp
-        ? ` (Dev OTP: ${data.devOtp})`
-        : "";
     setStatusMessage(
-      `If an account exists for ${formData.email.trim()}, reset instructions have been sent.${devHint}`,
+      `If an account exists for ${formData.email.trim()}, reset instructions have been sent.`,
     );
     onSuccess?.({ mode: "forgot-password", data, formData });
   };
@@ -404,11 +398,11 @@ export default function AuthModal({
     setOtp(EMPTY_OTP());
     setFieldErrors({});
     setResendCooldown(RESEND_COOLDOWN_SECONDS);
-    const devHint =
-      data && typeof data === "object" && data.devOtp
-        ? ` (Dev OTP: ${data.devOtp})`
-        : "";
-    setStatusMessage(`A new verification code has been sent.${devHint}`);
+    setStatusMessage(
+      data && typeof data === "object" && data.message
+        ? String(data.message)
+        : "A new verification code has been sent.",
+    );
     verifyFirstDigitRef.current?.focus();
   };
 

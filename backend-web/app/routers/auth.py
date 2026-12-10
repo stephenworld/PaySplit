@@ -31,16 +31,23 @@ from ..security import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _cookie_security_kwargs() -> dict:
+    is_prod = not config.is_dev_env()
+    return {
+        "httponly": True,
+        "samesite": "none" if is_prod else "lax",
+        "secure": is_prod,
+        "path": "/",
+    }
+
+
 def _set_auth_cookie(response: Response, token: str, remember: bool = False) -> None:
     max_age = 60 * 60 * 24 * (30 if remember else 1)
-    is_prod = not config.is_dev_env()
     response.set_cookie(
         key="paysplit_token",
         value=token,
-        httponly=True,
-        samesite="none" if is_prod else "lax",
-        secure=is_prod,
         max_age=max_age,
+        **_cookie_security_kwargs(),
     )
 
 
@@ -309,5 +316,5 @@ def get_me(current_user: dict = Depends(get_current_user)):
 
 @router.post("/logout")
 def logout(response: Response):
-    response.delete_cookie("paysplit_token")
+    response.delete_cookie("paysplit_token", **_cookie_security_kwargs())
     return {"message": "Signed out successfully."}

@@ -18,10 +18,12 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [isLoading, setIsLoading] = useState(() => Boolean(getAuthToken()));
+  const [sessionExpired, setSessionExpired] = useState(false);
 
   useEffect(() => {
     const unregister = registerUnauthorizedHandler(() => {
       setUser(null);
+      setSessionExpired(true);
     });
     return unregister;
   }, []);
@@ -61,6 +63,7 @@ export function AuthProvider({ children }) {
     if (res?.user) {
       setUser(res.user);
     }
+    setSessionExpired(false);
     return res;
   }, []);
 
@@ -74,6 +77,7 @@ export function AuthProvider({ children }) {
     if (res?.user) {
       setUser(res.user);
     }
+    setSessionExpired(false);
     return res;
   }, []);
 
@@ -107,6 +111,7 @@ export function AuthProvider({ children }) {
     } finally {
       setAuthToken(null);
       setUser(null);
+      setSessionExpired(false);
     }
   }, []);
 
@@ -116,6 +121,7 @@ export function AuthProvider({ children }) {
       setUser,
       isAuthenticated: Boolean(user),
       isLoading,
+      sessionExpired,
       login,
       signup,
       verifyOtp,
@@ -128,6 +134,7 @@ export function AuthProvider({ children }) {
     [
       user,
       isLoading,
+      sessionExpired,
       login,
       signup,
       verifyOtp,
