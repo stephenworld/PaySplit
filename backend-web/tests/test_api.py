@@ -1,4 +1,6 @@
+import base64
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import socket
@@ -6,9 +8,19 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 import requests
 import uvicorn
+
+_MINIMAL_JPEG_B64 = base64.b64encode(
+    b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+).decode("ascii")
+TEST_FACE_JPEG_DATA_URI = f"data:image/jpeg;base64,{_MINIMAL_JPEG_B64}"
+_MINIMAL_PNG_B64 = base64.b64encode(
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+).decode("ascii")
+TEST_FACE_PNG_DATA_URI = f"data:image/png;base64,{_MINIMAL_PNG_B64}"
 
 
 def _find_free_port() -> int:
@@ -28,13 +40,29 @@ class PaySplitApiTestCase(unittest.TestCase):
 
         from app import config, database
         from app.main import app
+        from app.services.bank_service import clear_bank_cache
 
         config.DATABASE_PATH = cls.db_path
         database.DATABASE_PATH = cls.db_path
         cls._orig_brevo_key = config.BREVO_API_KEY
         cls._orig_email_from = config.EMAIL_FROM
+        cls._orig_paystack_key = config.PAYSTACK_SECRET_KEY
+        cls._orig_shared_bank = config.PAYSTACK_SHARED_BANK_NAME
+        cls._orig_shared_acct = config.PAYSTACK_SHARED_ACCOUNT_NUMBER
+        cls._orig_shared_name = config.PAYSTACK_SHARED_ACCOUNT_NAME
+        cls._orig_dva_mode = config.PAYSTACK_DVA_MODE
+        cls._orig_transfers = config.PAYSTACK_TRANSFERS_ENABLED
+        cls._orig_kyc_provider = config.KYC_PROVIDER
         config.BREVO_API_KEY = ""
         config.EMAIL_FROM = ""
+        config.PAYSTACK_SECRET_KEY = ""
+        config.PAYSTACK_SHARED_BANK_NAME = ""
+        config.PAYSTACK_SHARED_ACCOUNT_NUMBER = ""
+        config.PAYSTACK_SHARED_ACCOUNT_NAME = ""
+        config.PAYSTACK_DVA_MODE = "shared"
+        config.PAYSTACK_TRANSFERS_ENABLED = False
+        config.KYC_PROVIDER = "local"
+        clear_bank_cache()
         database.init_db()
 
         cls.port = _find_free_port()
@@ -60,6 +88,16 @@ class PaySplitApiTestCase(unittest.TestCase):
 
         config.BREVO_API_KEY = cls._orig_brevo_key
         config.EMAIL_FROM = cls._orig_email_from
+        config.PAYSTACK_SECRET_KEY = cls._orig_paystack_key
+        config.PAYSTACK_SHARED_BANK_NAME = cls._orig_shared_bank
+        config.PAYSTACK_SHARED_ACCOUNT_NUMBER = cls._orig_shared_acct
+        config.PAYSTACK_SHARED_ACCOUNT_NAME = cls._orig_shared_name
+        config.PAYSTACK_DVA_MODE = cls._orig_dva_mode
+        config.PAYSTACK_TRANSFERS_ENABLED = cls._orig_transfers
+        config.KYC_PROVIDER = cls._orig_kyc_provider
+        from app.services.bank_service import clear_bank_cache
+
+        clear_bank_cache()
         cls.server.should_exit = True
         cls.thread.join(timeout=3)
         cls.temp_dir.cleanup()
@@ -205,15 +243,16 @@ class PaySplitApiTestCase(unittest.TestCase):
         liveness_res = requests.post(
             f"{self.base_url}/api/onboarding/liveness",
             headers=headers,
-            json={"image_data": None},
+            json={"image_data": TEST_FACE_JPEG_DATA_URI},
             timeout=5,
         )
         self.assertEqual(liveness_res.status_code, 200)
         self.assertTrue(liveness_res.json()["user"]["onboardingCompleted"])
-        self.assertEqual(len(liveness_res.json()["user"]["accountNumber"]), 10)
+        self.assertEqual(liveness_res.json()["user"]["accountNumber"], "")
+        self.assertEqual(liveness_res.json()["user"]["bankName"], "")
 
-        # 5. Setup partitions, create wallet + beneficiary + split rule
-        setup_res = requests.post(
+        # 5. Setup partitions: reject unverified bank link, then succeed with verified bank account
+        invalid_setup_res = requests.post(
             f"{self.base_url}/api/dashboard/partitions/setup",
             headers=headers,
             json={
@@ -226,7 +265,32 @@ class PaySplitApiTestCase(unittest.TestCase):
             },
             timeout=5,
         )
+        self.assertEqual(invalid_setup_res.status_code, 422)
+
+        setup_res = requests.post(
+            f"{self.base_url}/api/dashboard/partitions/setup",
+            headers=headers,
+            json={
+                "employer": "Analytical Engines Ltd",
+                "currency": "NGN",
+                "monthly_salary": 500000,
+                "expected_payday": "28th",
+                "payment_method_type": "bank",
+                "payment_provider": "Access Bank",
+                "payment_bank_code": "044",
+                "payment_account_number": "0123456789",
+            },
+            timeout=5,
+        )
         self.assertEqual(setup_res.status_code, 200)
+        self.assertEqual(
+            setup_res.json()["linkedPaymentMethod"]["accountName"],
+            "Chinedu Okafor",
+        )
+        self.assertEqual(
+            setup_res.json()["linkedPaymentMethod"]["bankCode"],
+            "044",
+        )
 
         wallet_res = requests.post(
             f"{self.base_url}/api/wallets",
@@ -246,14 +310,48 @@ class PaySplitApiTestCase(unittest.TestCase):
         )
         wallet_id = wallet_res.json()["wallet"]["id"]
 
+        banks_res = requests.get(
+            f"{self.base_url}/api/banks",
+            headers=headers,
+            timeout=5,
+        )
+        self.assertEqual(banks_res.status_code, 200)
+        banks_list = banks_res.json()["banks"]
+        self.assertGreaterEqual(len(banks_list), 35)
+        self.assertTrue(
+            any(b["code"] == "044" and b["name"] == "Access Bank" for b in banks_list)
+        )
+        self.assertTrue(
+            any(b["code"] == "50211" and b["name"] == "Kuda Bank" for b in banks_list)
+        )
+
         resolve_res = requests.post(
             f"{self.base_url}/api/banks/resolve",
             headers=headers,
-            json={"bank_name": "Access Bank", "account_number": "1234567898"},
+            json={"bank_code": "044", "account_number": "1234567898"},
             timeout=5,
         )
         self.assertEqual(resolve_res.status_code, 200)
         self.assertEqual(resolve_res.json()["accountName"], "Ali Dabbs")
+        self.assertEqual(resolve_res.json()["bankCode"], "044")
+
+        resolve_get_res = requests.get(
+            f"{self.base_url}/api/banks/resolve",
+            headers=headers,
+            params={"bank_code": "044", "account_number": "1234567898"},
+            timeout=5,
+        )
+        self.assertEqual(resolve_get_res.status_code, 200)
+        self.assertEqual(resolve_get_res.json()["accountName"], "Ali Dabbs")
+
+        verify_post_res = requests.post(
+            f"{self.base_url}/api/banks/verify",
+            headers=headers,
+            json={"bank_name": "Access Bank", "account_number": "1234567898"},
+            timeout=5,
+        )
+        self.assertEqual(verify_post_res.status_code, 200)
+        self.assertEqual(verify_post_res.json()["accountName"], "Ali Dabbs")
 
         ben_res = requests.post(
             f"{self.base_url}/api/beneficiaries",
@@ -679,7 +777,7 @@ class PaySplitApiTestCase(unittest.TestCase):
         self.assertEqual(good_phone.status_code, 200)
         self.assertEqual(good_phone.json()["user"]["kycStep"], 1)
 
-        # FR-04: International KYC requires legal details & transitions to pending_review
+        # FR-04: International KYC uses document upload & transitions to pending_review
         missing_intl = requests.post(
             f"{self.base_url}/api/onboarding/identity/initiate",
             headers=headers,
@@ -688,39 +786,89 @@ class PaySplitApiTestCase(unittest.TestCase):
         )
         self.assertEqual(missing_intl.status_code, 422)
 
-        intl_res = requests.post(
-            f"{self.base_url}/api/onboarding/identity/initiate",
+        progress_res = requests.patch(
+            f"{self.base_url}/api/onboarding/progress",
             headers=headers,
-            json={
-                "region": "international",
+            json={"step": 2},
+            timeout=5,
+        )
+        self.assertEqual(progress_res.status_code, 200)
+        self.assertEqual(progress_res.json()["user"]["kycStep"], 2)
+
+        intl_meta = {
+            "legal_name": "Grace Hopper",
+            "date_of_birth": "1992-05-14",
+            "residential_address": "10 Downing St, London",
+        }
+        underage_doc = requests.post(
+            f"{self.base_url}/api/onboarding/identity/document",
+            headers=headers,
+            data={
                 "method": "passport",
-                "id_number": "A09482711",
-                "legal_name": "Grace Brewster Hopper",
-                "date_of_birth": "1990-12-09",
+                "legal_name": "Grace Hopper",
+                "date_of_birth": "2015-05-14",
                 "residential_address": "10 Downing St, London",
+            },
+            files={"file": ("uk-passport.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "image/png")},
+            timeout=5,
+        )
+        self.assertEqual(underage_doc.status_code, 422)
+
+        bad_ext_doc = requests.post(
+            f"{self.base_url}/api/onboarding/identity/document",
+            headers=headers,
+            data={"method": "passport", **intl_meta},
+            files={"file": ("notes.txt", b"hello", "text/plain")},
+            timeout=5,
+        )
+        self.assertEqual(bad_ext_doc.status_code, 422)
+
+        oversized_doc = requests.post(
+            f"{self.base_url}/api/onboarding/identity/document",
+            headers=headers,
+            data={"method": "passport", **intl_meta},
+            files={
+                "file": (
+                    "huge.png",
+                    b"\x89PNG\r\n\x1a\n" + (b"0" * (2 * 1024 * 1024 + 32)),
+                    "image/png",
+                )
             },
             timeout=5,
         )
-        self.assertEqual(intl_res.status_code, 200)
-        intl_otp = intl_res.json()["devOtp"]
-        self.assertEqual(
-            requests.post(
-                f"{self.base_url}/api/onboarding/identity/verify-otp",
-                headers=headers,
-                json={"code": intl_otp},
-                timeout=5,
-            ).status_code,
-            200,
-        )
-        liveness_res = requests.post(
-            f"{self.base_url}/api/onboarding/liveness",
+        self.assertEqual(oversized_doc.status_code, 422)
+
+        valid_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+        intl_doc_res = requests.post(
+            f"{self.base_url}/api/onboarding/identity/document",
             headers=headers,
-            json={"image_data": None},
+            data={"method": "passport", **intl_meta},
+            files={"file": ("uk-passport.png", valid_png, "image/png")},
             timeout=5,
         )
-        self.assertEqual(liveness_res.status_code, 200)
-        self.assertEqual(liveness_res.json()["user"]["kycStatus"], "pending_review")
-        self.assertFalse(liveness_res.json()["user"]["onboardingCompleted"])
+        self.assertEqual(intl_doc_res.status_code, 201, intl_doc_res.text)
+        self.assertEqual(intl_doc_res.json()["user"]["kycStatus"], "pending_review")
+        self.assertEqual(intl_doc_res.json()["user"]["kycLegalName"], "Grace Hopper")
+        self.assertEqual(intl_doc_res.json()["user"]["kycDob"], "1992-05-14")
+        self.assertEqual(intl_doc_res.json()["user"]["kycAddress"], "10 Downing St, London")
+        self.assertFalse(intl_doc_res.json()["user"]["onboardingCompleted"])
+        doc_id = intl_doc_res.json()["document"]["id"]
+
+        meta_res = requests.get(
+            f"{self.base_url}/api/onboarding/kyc-document",
+            headers=headers,
+            timeout=5,
+        )
+        self.assertEqual(meta_res.status_code, 200)
+        self.assertEqual(meta_res.json()["document"]["fileName"], "uk-passport.png")
+
+        file_res = requests.get(
+            f"{self.base_url}/api/onboarding/kyc-document/{doc_id}/file",
+            headers=headers,
+            timeout=5,
+        )
+        self.assertEqual(file_res.status_code, 200)
+        self.assertEqual(file_res.content, valid_png)
 
         # FR-08 & FR-25: Payday 31st update, cash flow period query, support ticket & account closure
         prof_update = requests.patch(
@@ -749,6 +897,20 @@ class PaySplitApiTestCase(unittest.TestCase):
         self.assertEqual(summary_30d.status_code, 200)
         self.assertEqual(summary_30d.json()["cashFlowPeriod"], "30d")
         self.assertEqual(summary_30d.json()["salaryIncome"]["expectedPayday"], "31st")
+        self.assertGreaterEqual(len(summary_30d.json()["notifications"]), 1)
+
+        read_all_res = requests.patch(
+            f"{self.base_url}/api/dashboard/notifications/read-all",
+            headers=headers,
+            timeout=5,
+        )
+        self.assertEqual(read_all_res.status_code, 200)
+        after_read_all = requests.get(
+            f"{self.base_url}/api/dashboard/summary?period=30d",
+            headers=headers,
+            timeout=5,
+        )
+        self.assertEqual(after_read_all.json()["notifications"], [])
 
         support_res = requests.post(
             f"{self.base_url}/api/profile/support",
@@ -804,6 +966,929 @@ class PaySplitApiTestCase(unittest.TestCase):
                 "access-control-allow-headers", ""
             ).lower()
             self.assertIn("idempotency-key", allowed_headers)
+
+    def test_live_paystack_bank_cache_and_account_resolution(self):
+        from app import config
+        from app.services import bank_service
+
+        signup_res = requests.post(
+            f"{self.base_url}/api/auth/signup",
+            json={
+                "first_name": "Bank",
+                "last_name": "Tester",
+                "email": "paystack-banks@example.com",
+                "password": "Password123!",
+            },
+            timeout=5,
+        )
+        self.assertEqual(signup_res.status_code, 201)
+        dev_otp = signup_res.json()["devOtp"]
+        verify_res = requests.post(
+            f"{self.base_url}/api/auth/verify-otp",
+            json={
+                "email": "paystack-banks@example.com",
+                "code": dev_otp,
+                "purpose": "signup",
+            },
+            timeout=5,
+        )
+        self.assertEqual(verify_res.status_code, 200)
+        token = verify_res.json()["accessToken"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        class _MockResponse:
+            def __init__(self, status_code: int, payload: dict):
+                self.status = status_code
+                self._raw = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        calls = []
+
+        def _fake_urlopen(req, timeout=10):
+            url = req.full_url
+            calls.append(url)
+            if "/bank/resolve" in url:
+                if "account_number=0000000000" in url:
+                    return _MockResponse(
+                        422,
+                        {"status": False, "message": "Could not resolve account name."},
+                    )
+                if "account_number=9999999999" in url or "bank_code=044" in url:
+                    return _MockResponse(
+                        429,
+                        {
+                            "status": False,
+                            "message": "Test mode daily limit of 3 live bank resolves exceeded.",
+                        },
+                    )
+                return _MockResponse(
+                    200,
+                    {
+                        "status": True,
+                        "data": {
+                            "account_number": "0123456789",
+                            "account_name": "LIVE PAYSTACK USER",
+                            "bank_id": 1,
+                        },
+                    },
+                )
+            return _MockResponse(
+                200,
+                {
+                    "status": True,
+                    "data": [
+                        {"code": "044", "name": "Access Bank", "active": True},
+                        {"code": "999", "name": "Mock Live Bank", "active": True},
+                        {"code": "998", "name": "Inactive Bank", "active": False},
+                    ],
+                },
+            )
+
+        orig_key = config.PAYSTACK_SECRET_KEY
+        bank_service.clear_bank_cache()
+        try:
+            config.PAYSTACK_SECRET_KEY = "sk_test_mocked_key"
+            with mock.patch(
+                "app.services.bank_service.urllib_request.urlopen",
+                side_effect=_fake_urlopen,
+            ):
+                first = requests.get(
+                    f"{self.base_url}/api/banks",
+                    headers=headers,
+                    timeout=5,
+                )
+                self.assertEqual(first.status_code, 200)
+                bank_names = {b["name"] for b in first.json()["banks"]}
+                self.assertIn("Mock Live Bank", bank_names)
+                self.assertNotIn("Inactive Bank", bank_names)
+
+                second = requests.get(
+                    f"{self.base_url}/api/banks",
+                    headers=headers,
+                    timeout=5,
+                )
+                self.assertEqual(second.status_code, 200)
+                bank_list_calls = [u for u in calls if "/bank?" in u]
+                self.assertEqual(len(bank_list_calls), 1)
+
+                ok_resolve = requests.post(
+                    f"{self.base_url}/api/banks/resolve",
+                    headers=headers,
+                    json={"bank_code": "999", "account_number": "0123456789"},
+                    timeout=5,
+                )
+                self.assertEqual(ok_resolve.status_code, 200)
+                self.assertEqual(ok_resolve.json()["accountName"], "LIVE PAYSTACK USER")
+                self.assertEqual(ok_resolve.json()["bankName"], "Mock Live Bank")
+
+                ok_cached = requests.post(
+                    f"{self.base_url}/api/banks/resolve",
+                    headers=headers,
+                    json={"bank_code": "999", "account_number": "0123456789"},
+                    timeout=5,
+                )
+                self.assertEqual(ok_cached.status_code, 200)
+                self.assertEqual(
+                    len([u for u in calls if "/bank/resolve" in u and "bank_code=999" in u]),
+                    1,
+                )
+
+                bad_resolve = requests.post(
+                    f"{self.base_url}/api/banks/resolve",
+                    headers=headers,
+                    json={"bank_code": "999", "account_number": "0000000000"},
+                    timeout=5,
+                )
+                self.assertEqual(bad_resolve.status_code, 404)
+
+                rate_limited = requests.post(
+                    f"{self.base_url}/api/banks/resolve",
+                    headers=headers,
+                    json={"bank_code": "999", "account_number": "9999999999"},
+                    timeout=5,
+                )
+                self.assertEqual(rate_limited.status_code, 429)
+
+                dev_fallback_on_429 = requests.post(
+                    f"{self.base_url}/api/banks/resolve",
+                    headers=headers,
+                    json={"bank_code": "044", "account_number": "0123456789"},
+                    timeout=5,
+                )
+                self.assertEqual(dev_fallback_on_429.status_code, 200)
+                self.assertEqual(dev_fallback_on_429.json()["accountName"], "Chinedu Okafor")
+        finally:
+            config.PAYSTACK_SECRET_KEY = orig_key
+            bank_service.clear_bank_cache()
+
+    def test_shared_paystack_checkout_webhook_and_idempotency(self):
+        import hashlib
+        import hmac
+        from app import config
+
+        signup_res = requests.post(
+            f"{self.base_url}/api/auth/signup",
+            json={
+                "first_name": "Chika",
+                "last_name": "Nwachukwu",
+                "email": "chika.checkout@example.com",
+                "phone": "08031234567",
+                "password": "Password123!",
+            },
+            timeout=5,
+        )
+        self.assertEqual(signup_res.status_code, 201)
+        dev_otp = signup_res.json()["devOtp"]
+        verify_res = requests.post(
+            f"{self.base_url}/api/auth/verify-otp",
+            json={
+                "email": "chika.checkout@example.com",
+                "code": dev_otp,
+                "purpose": "signup",
+            },
+            timeout=5,
+        )
+        self.assertEqual(verify_res.status_code, 200)
+        token = verify_res.json()["accessToken"]
+        user_id = verify_res.json()["user"]["id"]
+        self.assertEqual(verify_res.json()["user"]["phone"], "08031234567")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # Create a wallet and an active split rule (requires KYC approval first? Wait: check if KYC gate applies to active rules)
+        # Complete Nigeria KYC so an active rule can be tested with Paystack inflow
+        requests.post(
+            f"{self.base_url}/api/onboarding/identity/initiate",
+            headers=headers,
+            json={"region": "nigeria", "method": "bvn", "id_number": "22233344455"},
+            timeout=5,
+        )
+        kyc_otp_row = requests.post(
+            f"{self.base_url}/api/onboarding/identity/initiate",
+            headers=headers,
+            json={"region": "nigeria", "method": "bvn", "id_number": "22233344455"},
+            timeout=5,
+        ).json()["devOtp"]
+        requests.post(
+            f"{self.base_url}/api/onboarding/identity/verify-otp",
+            headers=headers,
+            json={"code": kyc_otp_row},
+            timeout=5,
+        )
+        requests.post(
+            f"{self.base_url}/api/onboarding/liveness",
+            headers=headers,
+            json={"image_data": TEST_FACE_JPEG_DATA_URI},
+            timeout=5,
+        )
+
+        wallet_res = requests.post(
+            f"{self.base_url}/api/wallets",
+            headers=headers,
+            json={"name": "Paystack Rent Vault", "category": "Rent", "target_amount": 200000},
+            timeout=5,
+        )
+        self.assertEqual(wallet_res.status_code, 201)
+        wallet_id = wallet_res.json()["wallet"]["id"]
+
+        rule_res = requests.post(
+            f"{self.base_url}/api/split-rules",
+            headers=headers,
+            json={
+                "name": "Rent 40%",
+                "priority": 1,
+                "destination_type": "wallet",
+                "wallet_id": wallet_id,
+                "method": "percentage",
+                "value": 40,
+                "status": "active",
+            },
+            timeout=5,
+        )
+        self.assertEqual(rule_res.status_code, 201)
+
+        class _MockResp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status = status_code
+                self._raw = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        captured_init_bodies = []
+
+        def _fake_paystack_urlopen(req, timeout=15):
+            url = req.full_url
+            if "/transaction/initialize" in url:
+                body = json.loads(req.data.decode("utf-8"))
+                captured_init_bodies.append(body)
+                return _MockResp(
+                    200,
+                    {
+                        "status": True,
+                        "data": {
+                            "authorization_url": "https://checkout.paystack.com/mock-session",
+                            "access_code": "mock_access_code",
+                            "reference": body["reference"],
+                        },
+                    },
+                )
+            if "/transaction/verify/" in url:
+                ref = url.rsplit("/", 1)[-1]
+                return _MockResp(
+                    200,
+                    {
+                        "status": True,
+                        "data": {
+                            "status": "success",
+                            "reference": ref,
+                            "amount": 10000000,  # NGN 100,000 in kobo
+                            "currency": "NGN",
+                            "channel": "card",
+                            "metadata": {"user_id": user_id},
+                            "customer": {"email": "chika.checkout@example.com"},
+                        },
+                    },
+                )
+            raise AssertionError(f"Unexpected Paystack URL: {url}")
+
+        orig_key = config.PAYSTACK_SECRET_KEY
+        orig_bank = config.PAYSTACK_SHARED_BANK_NAME
+        orig_acct = config.PAYSTACK_SHARED_ACCOUNT_NUMBER
+        try:
+            config.PAYSTACK_SECRET_KEY = "sk_test_webhook_secret"
+            config.PAYSTACK_SHARED_BANK_NAME = "Wema Bank"
+            config.PAYSTACK_SHARED_ACCOUNT_NUMBER = "7810001234"
+
+            shared_res = requests.get(
+                f"{self.base_url}/api/payments/shared-account",
+                headers=headers,
+                timeout=5,
+            )
+            self.assertEqual(shared_res.status_code, 200)
+            self.assertEqual(shared_res.json()["sharedPaystackAccount"]["accountNumber"], "7810001234")
+
+            with mock.patch(
+                "app.services.paystack_service.urllib_request.urlopen",
+                side_effect=_fake_paystack_urlopen,
+            ):
+                init_res = requests.post(
+                    f"{self.base_url}/api/payments/initialize",
+                    headers=headers,
+                    json={"amount": 100000},
+                    timeout=5,
+                )
+                self.assertEqual(init_res.status_code, 200, init_res.text)
+                ref = init_res.json()["reference"]
+                self.assertEqual(init_res.json()["authorizationUrl"], "https://checkout.paystack.com/mock-session")
+                self.assertEqual(captured_init_bodies[0]["amount"], 10000000)
+                self.assertEqual(captured_init_bodies[0]["metadata"]["user_id"], user_id)
+
+                verify_pay = requests.get(
+                    f"{self.base_url}/api/payments/verify/{ref}",
+                    headers=headers,
+                    timeout=5,
+                )
+                self.assertEqual(verify_pay.status_code, 200, verify_pay.text)
+                self.assertEqual(verify_pay.json()["status"], "success")
+                self.assertFalse(verify_pay.json()["alreadyProcessed"])
+
+                # Second verify is strictly idempotent (no double credit)
+                verify_again = requests.get(
+                    f"{self.base_url}/api/payments/verify/{ref}",
+                    headers=headers,
+                    timeout=5,
+                )
+                self.assertEqual(verify_again.status_code, 200)
+                self.assertTrue(verify_again.json()["alreadyProcessed"])
+
+            # Invalid webhook signature -> 401
+            bad_webhook = requests.post(
+                f"{self.base_url}/api/webhooks/paystack",
+                headers={"x-paystack-signature": "bad-sig"},
+                json={"event": "charge.success", "data": {"reference": ref}},
+                timeout=5,
+            )
+            self.assertEqual(bad_webhook.status_code, 401)
+
+            # Valid webhook for the same reference -> idempotent alreadyProcessed=True
+            dup_body = json.dumps(
+                {
+                    "event": "charge.success",
+                    "data": {
+                        "reference": ref,
+                        "amount": 10000000,
+                        "currency": "NGN",
+                        "channel": "card",
+                        "metadata": {"user_id": user_id},
+                        "customer": {"email": "chika.checkout@example.com"},
+                    },
+                }
+            ).encode("utf-8")
+            dup_sig = hmac.new(
+                b"sk_test_webhook_secret", dup_body, hashlib.sha512
+            ).hexdigest()
+            dup_webhook = requests.post(
+                f"{self.base_url}/api/webhooks/paystack",
+                headers={
+                    "x-paystack-signature": dup_sig,
+                    "content-type": "application/json",
+                },
+                data=dup_body,
+                timeout=5,
+            )
+            self.assertEqual(dup_webhook.status_code, 200)
+            self.assertTrue(dup_webhook.json()["alreadyProcessed"])
+
+            # Valid webhook with email fallback (no metadata) -> credits & splits NGN 50,000
+            email_body = json.dumps(
+                {
+                    "event": "charge.success",
+                    "data": {
+                        "reference": "PAYSTACK-EMAIL-FALLBACK-001",
+                        "amount": 5000000,  # NGN 50,000
+                        "currency": "NGN",
+                        "channel": "dedicated_nuban",
+                        "customer": {"email": "chika.checkout@example.com"},
+                    },
+                }
+            ).encode("utf-8")
+            email_sig = hmac.new(
+                b"sk_test_webhook_secret", email_body, hashlib.sha512
+            ).hexdigest()
+            email_webhook = requests.post(
+                f"{self.base_url}/webhooks/paystack",
+                headers={
+                    "x-paystack-signature": email_sig,
+                    "content-type": "application/json",
+                },
+                data=email_body,
+                timeout=5,
+            )
+            self.assertEqual(email_webhook.status_code, 200, email_webhook.text)
+            self.assertFalse(email_webhook.json()["alreadyProcessed"])
+
+            # Check balances: NGN 150,000 total paid -> 40% (60,000) in wallet, 60% (90,000) remaining salaryBalance
+            summary = requests.get(
+                f"{self.base_url}/api/dashboard/summary",
+                headers=headers,
+                timeout=5,
+            ).json()
+            self.assertEqual(summary["salaryBalance"], 90000.0)
+            self.assertEqual(summary["wallets"][0]["balance"], 60000.0)
+        finally:
+            config.PAYSTACK_SECRET_KEY = orig_key
+            config.PAYSTACK_SHARED_BANK_NAME = orig_bank
+            config.PAYSTACK_SHARED_ACCOUNT_NUMBER = orig_acct
+
+    def test_platform_limits_percentage_sum_and_transfer_fee(self):
+        from app import config
+        from app.database import db_session
+
+        signup_res = requests.post(
+            f"{self.base_url}/api/auth/signup",
+            json={
+                "first_name": "Kemi",
+                "last_name": "Balogun",
+                "email": "kemi.limits@example.com",
+                "password": "Password123!",
+            },
+            timeout=5,
+        )
+        self.assertEqual(signup_res.status_code, 201)
+        otp = signup_res.json()["devOtp"]
+        token = requests.post(
+            f"{self.base_url}/api/auth/verify-otp",
+            json={"email": "kemi.limits@example.com", "code": otp, "purpose": "signup"},
+            timeout=5,
+        ).json()["accessToken"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # Complete Nigeria KYC
+        kyc_otp = requests.post(
+            f"{self.base_url}/api/onboarding/identity/initiate",
+            headers=headers,
+            json={"region": "nigeria", "method": "bvn", "id_number": "22233344466"},
+            timeout=5,
+        ).json()["devOtp"]
+        requests.post(
+            f"{self.base_url}/api/onboarding/identity/verify-otp",
+            headers=headers,
+            json={"code": kyc_otp},
+            timeout=5,
+        )
+        requests.post(
+            f"{self.base_url}/api/onboarding/liveness",
+            headers=headers,
+            json={"image_data": TEST_FACE_JPEG_DATA_URI},
+            timeout=5,
+        )
+
+        # Even with monthly_salary == 0, percentage rules cannot sum > 100%
+        w1 = requests.post(
+            f"{self.base_url}/api/wallets",
+            headers=headers,
+            json={"name": "Vault 1", "category": "Savings"},
+            timeout=5,
+        ).json()["wallet"]["id"]
+        w2 = requests.post(
+            f"{self.base_url}/api/wallets",
+            headers=headers,
+            json={"name": "Vault 2", "category": "Rent"},
+            timeout=5,
+        ).json()["wallet"]["id"]
+
+        r1 = requests.post(
+            f"{self.base_url}/api/split-rules",
+            headers=headers,
+            json={
+                "name": "Rule 60%",
+                "priority": 1,
+                "destination_type": "wallet",
+                "wallet_id": w1,
+                "method": "percentage",
+                "value": 60,
+                "status": "active",
+            },
+            timeout=5,
+        )
+        self.assertEqual(r1.status_code, 201)
+
+        r2 = requests.post(
+            f"{self.base_url}/api/split-rules",
+            headers=headers,
+            json={
+                "name": "Rule 50% Over",
+                "priority": 2,
+                "destination_type": "wallet",
+                "wallet_id": w2,
+                "method": "percentage",
+                "value": 50,
+                "status": "active",
+            },
+            timeout=5,
+        )
+        self.assertEqual(r2.status_code, 422)
+
+        # Customer deposit below min_salary_payin_ngn (1000) is rejected
+        too_low_deposit = requests.post(
+            f"{self.base_url}/api/dashboard/salary/deposit",
+            headers=headers,
+            json={"amount": 500},
+            timeout=5,
+        )
+        self.assertEqual(too_low_deposit.status_code, 422)
+
+        orig_key = config.PAYSTACK_SECRET_KEY
+        config.PAYSTACK_SECRET_KEY = "sk_test_limits"
+        try:
+            too_low_paystack = requests.post(
+                f"{self.base_url}/api/payments/initialize",
+                headers=headers,
+                json={"amount": 500},
+                timeout=5,
+            )
+            self.assertEqual(too_low_paystack.status_code, 422)
+        finally:
+            config.PAYSTACK_SECRET_KEY = orig_key
+
+        # Transfer fee deduction on external beneficiary payouts
+        ben_id = requests.post(
+            f"{self.base_url}/api/beneficiaries",
+            headers=headers,
+            json={
+                "bank_code": "044",
+                "bank_name": "Access Bank",
+                "account_number": "0123456789",
+                "category": "Family",
+            },
+            timeout=5,
+        ).json()["beneficiary"]["id"]
+
+        requests.post(
+            f"{self.base_url}/api/split-rules",
+            headers=headers,
+            json={
+                "name": "Family 10k",
+                "priority": 2,
+                "destination_type": "beneficiary",
+                "beneficiary_id": ben_id,
+                "method": "fixed",
+                "value": 10000,
+                "status": "active",
+            },
+            timeout=5,
+        )
+
+        with db_session() as conn:
+            conn.execute("UPDATE platform_settings SET transfer_fee_ngn = 50 WHERE id = 1")
+
+        try:
+            dep = requests.post(
+                f"{self.base_url}/api/dashboard/salary/deposit",
+                headers=headers,
+                json={"amount": 100000},
+                timeout=5,
+            )
+            self.assertEqual(dep.status_code, 200, dep.text)
+            data = dep.json()
+            # 60,000 wallet + 10,000 beneficiary + 50 fee = 70,050 -> remaining 29,950
+            self.assertEqual(data["salaryBalance"], 29950.0)
+            self.assertEqual(data["transferFeeNgn"], 50.0)
+            ben_tx = next(
+                t for t in data["recentActivities"] if t["type"] == "beneficiary"
+            )
+            self.assertEqual(ben_tx["feeAmount"], 50.0)
+        finally:
+            with db_session() as conn:
+                conn.execute("UPDATE platform_settings SET transfer_fee_ngn = 0 WHERE id = 1")
+
+    def test_dedicated_dva_and_transfer_lifecycle_with_mocked_paystack(self):
+        from app import config, database
+
+        class _FakeResp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status = status_code
+                self._raw = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        import hashlib
+        import hmac
+
+        def _sign(body_bytes: bytes, secret: str) -> str:
+            return hmac.new(secret.encode("utf-8"), body_bytes, hashlib.sha512).hexdigest()
+
+        orig_key = config.PAYSTACK_SECRET_KEY
+        orig_dva_mode = config.PAYSTACK_DVA_MODE
+        orig_transfers = config.PAYSTACK_TRANSFERS_ENABLED
+        config.PAYSTACK_SECRET_KEY = "sk_test_milestone3_secret"
+        config.PAYSTACK_DVA_MODE = "dedicated"
+        config.PAYSTACK_TRANSFERS_ENABLED = True
+
+        # Sign up and verify customer
+        signup_res = requests.post(
+            f"{self.base_url}/api/auth/signup",
+            json={
+                "first_name": "Kemi",
+                "last_name": "Ogun",
+                "email": "kemi.dva@example.com",
+                "password": "Password123!",
+            },
+            timeout=5,
+        )
+        self.assertEqual(signup_res.status_code, 201)
+        verify_res = requests.post(
+            f"{self.base_url}/api/auth/verify-otp",
+            json={"email": "kemi.dva@example.com", "code": signup_res.json()["devOtp"], "purpose": "signup"},
+            timeout=5,
+        )
+        headers = {"Authorization": f"Bearer {verify_res.json()['accessToken']}"}
+
+        requests.put(
+            f"{self.base_url}/api/onboarding/profile-basics",
+            headers=headers,
+            json={"country": "Nigeria", "dial_code": "+234", "phone": "8031112233"},
+            timeout=5,
+        )
+        id_init = requests.post(
+            f"{self.base_url}/api/onboarding/identity/initiate",
+            headers=headers,
+            json={"region": "nigeria", "method": "bvn", "id_number": "22233344455"},
+            timeout=5,
+        )
+        self.assertEqual(id_init.status_code, 200)
+        requests.post(
+            f"{self.base_url}/api/onboarding/identity/verify-otp",
+            headers=headers,
+            json={"code": id_init.json()["devOtp"]},
+            timeout=5,
+        )
+
+        # 1. Mock async pending DVA assignment on liveness completion -> webhook assigns NUBAN -> charge.success routes via receiver NUBAN -> transfer executes & reverses
+        paystack_calls: list[str] = []
+
+        def _fake_paystack(req, timeout=15):
+            url = req.full_url
+            paystack_calls.append(url)
+            if url.endswith("/customer"):
+                return _FakeResp(
+                    200,
+                    {"status": True, "data": {"customer_code": "CUS_KEMI001"}},
+                )
+            if url.endswith("/dedicated_account"):
+                # Simulate asynchronous pending assignment first
+                return _FakeResp(
+                    200,
+                    {"status": True, "data": {"assigned": False, "bank": {"slug": "titan-paystack"}}},
+                )
+            if url.endswith("/transferrecipient"):
+                return _FakeResp(
+                    201,
+                    {"status": True, "data": {"recipient_code": "RCP_M3_001"}},
+                )
+            if url.endswith("/transfer"):
+                body_json = json.loads(req.data.decode("utf-8"))
+                return _FakeResp(
+                    200,
+                    {
+                        "status": True,
+                        "data": {
+                            "status": "pending",
+                            "transfer_code": "TRF_M3_001",
+                            "reference": body_json["reference"],
+                        },
+                    },
+                )
+            return _FakeResp(404, {"status": False, "message": "Unhandled test URL"})
+
+        try:
+            with mock.patch(
+                "app.services.paystack_service.urllib_request.urlopen",
+                side_effect=_fake_paystack,
+            ):
+                live_res = requests.post(
+                    f"{self.base_url}/api/onboarding/liveness",
+                    headers=headers,
+                    json={"image_data": TEST_FACE_JPEG_DATA_URI},
+                    timeout=5,
+                )
+                self.assertEqual(live_res.status_code, 200, live_res.text)
+                self.assertEqual(live_res.json()["user"]["dvaStatus"], "pending")
+                self.assertEqual(live_res.json()["user"]["accountNumber"], "")
+
+                # Webhook dedicatedaccount.assign.success activates DVA
+                dva_hook_payload = json.dumps(
+                    {
+                        "event": "dedicatedaccount.assign.success",
+                        "data": {
+                            "customer": {"customer_code": "CUS_KEMI001", "email": "kemi.dva@example.com"},
+                            "dedicated_account": {
+                                "id": 9981,
+                                "account_number": "9900112233",
+                                "account_name": "PAYSPLIT / KEMI OGUN",
+                                "bank": {"name": "Paystack-Titan", "slug": "titan-paystack"},
+                            },
+                        },
+                    }
+                ).encode("utf-8")
+                hook1 = requests.post(
+                    f"{self.base_url}/api/webhooks/paystack",
+                    data=dva_hook_payload,
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-paystack-signature": _sign(dva_hook_payload, config.PAYSTACK_SECRET_KEY),
+                    },
+                    timeout=5,
+                )
+                self.assertEqual(hook1.status_code, 200, hook1.text)
+                self.assertEqual(hook1.json()["dvaStatus"], "active")
+
+                summary_after_dva = requests.get(
+                    f"{self.base_url}/api/dashboard/summary",
+                    headers=headers,
+                    timeout=5,
+                ).json()
+                self.assertEqual(summary_after_dva["user"]["accountNumber"], "9900112233")
+                self.assertEqual(summary_after_dva["user"]["bankName"], "Paystack-Titan")
+
+                # Create beneficiary & active rule (50,000 fixed)
+                ben = requests.post(
+                    f"{self.base_url}/api/beneficiaries",
+                    headers=headers,
+                    json={
+                        "bank_code": "044",
+                        "bank_name": "Access Bank",
+                        "account_number": "0123456789",
+                        "category": "Rent",
+                    },
+                    timeout=5,
+                ).json()["beneficiary"]
+                requests.post(
+                    f"{self.base_url}/api/split-rules",
+                    headers=headers,
+                    json={
+                        "name": "Rent Transfer",
+                        "priority": 1,
+                        "destination_type": "beneficiary",
+                        "beneficiary_id": ben["id"],
+                        "method": "fixed",
+                        "value": 50000,
+                        "status": "active",
+                    },
+                    timeout=5,
+                )
+
+                # Inbound DVA charge.success without metadata -> routes via authorization.receiver_bank_account_number
+                inflow_payload = json.dumps(
+                    {
+                        "event": "charge.success",
+                        "data": {
+                            "reference": "DVA-INFLOW-9901",
+                            "amount": 12000000,  # 120,000 NGN
+                            "currency": "NGN",
+                            "channel": "dedicated_nuban",
+                            "authorization": {"receiver_bank_account_number": "9900112233"},
+                        },
+                    }
+                ).encode("utf-8")
+                hook2 = requests.post(
+                    f"{self.base_url}/api/webhooks/paystack",
+                    data=inflow_payload,
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-paystack-signature": _sign(inflow_payload, config.PAYSTACK_SECRET_KEY),
+                    },
+                    timeout=5,
+                )
+                self.assertEqual(hook2.status_code, 200, hook2.text)
+
+                # Verify beneficiary payout transaction is Pending and balance deducted (120,000 - 50,000 = 70,000)
+                dash_mid = requests.get(
+                    f"{self.base_url}/api/dashboard/summary",
+                    headers=headers,
+                    timeout=5,
+                ).json()
+                self.assertEqual(dash_mid["salaryBalance"], 70000.0)
+                ben_tx = next(t for t in dash_mid["recentActivities"] if t["type"] == "beneficiary")
+                self.assertEqual(ben_tx["status"], "Pending")
+                self.assertEqual(ben_tx["transferCode"], "TRF_M3_001")
+
+                # transfer.failed webhook reverses transfer and refunds 50,000 -> balance becomes 120,000
+                trf_fail_payload = json.dumps(
+                    {
+                        "event": "transfer.failed",
+                        "data": {
+                            "reference": ben_tx["reference"],
+                            "transfer_code": "TRF_M3_001",
+                            "reason": "Insufficient Paystack settlement balance",
+                        },
+                    }
+                ).encode("utf-8")
+                hook3 = requests.post(
+                    f"{self.base_url}/api/webhooks/paystack",
+                    data=trf_fail_payload,
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-paystack-signature": _sign(trf_fail_payload, config.PAYSTACK_SECRET_KEY),
+                    },
+                    timeout=5,
+                )
+                self.assertEqual(hook3.status_code, 200, hook3.text)
+                self.assertEqual(hook3.json()["status"], "Failed")
+
+                dash_after_rev = requests.get(
+                    f"{self.base_url}/api/dashboard/summary",
+                    headers=headers,
+                    timeout=5,
+                ).json()
+                self.assertEqual(dash_after_rev["salaryBalance"], 120000.0)
+                reverted_tx = next(t for t in dash_after_rev["recentActivities"] if t["id"] == ben_tx["id"])
+                self.assertEqual(reverted_tx["status"], "Failed")
+
+                # Verify double-entry ledger remains strictly balanced after reversal
+                with database.db_session() as conn:
+                    debits = conn.execute(
+                        "SELECT COALESCE(SUM(amount), 0) AS s FROM ledger_entries WHERE user_id = ? AND entry_side = 'debit'",
+                        (dash_after_rev["user"]["id"],),
+                    ).fetchone()["s"]
+                    credits = conn.execute(
+                        "SELECT COALESCE(SUM(amount), 0) AS s FROM ledger_entries WHERE user_id = ? AND entry_side = 'credit'",
+                        (dash_after_rev["user"]["id"],),
+                    ).fetchone()["s"]
+                    self.assertAlmostEqual(float(debits), float(credits), places=2)
+        finally:
+            config.PAYSTACK_SECRET_KEY = orig_key
+            config.PAYSTACK_DVA_MODE = orig_dva_mode
+            config.PAYSTACK_TRANSFERS_ENABLED = orig_transfers
+
+    def test_live_face_capture_validation_and_auto_approval(self):
+        from app import database
+
+        signup_res = requests.post(
+            f"{self.base_url}/api/auth/signup",
+            json={
+                "first_name": "Tunde",
+                "last_name": "Balogun",
+                "email": "tunde.face@example.com",
+                "password": "Password123!",
+            },
+            timeout=5,
+        )
+        self.assertEqual(signup_res.status_code, 201)
+        verify_res = requests.post(
+            f"{self.base_url}/api/auth/verify-otp",
+            json={"email": "tunde.face@example.com", "code": signup_res.json()["devOtp"], "purpose": "signup"},
+            timeout=5,
+        )
+        self.assertEqual(verify_res.status_code, 200)
+        user_id = verify_res.json()["user"]["id"]
+        headers = {"Authorization": f"Bearer {verify_res.json()['accessToken']}"}
+
+        # 1. Reject empty/null, unsupported MIME (webp), invalid content, and >3MB payloads
+        for bad_payload in [
+            {"image_data": None},
+            {"image_data": ""},
+            {"image_data": "data:image/webp;base64," + base64.b64encode(b"RIFF1234WEBP").decode("ascii")},
+            {"image_data": "data:image/jpeg;base64," + base64.b64encode(b"not-a-real-jpeg").decode("ascii")},
+            {"image_data": "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff" + b"0" * (3 * 1024 * 1024 + 32)).decode("ascii")},
+        ]:
+            bad_res = requests.post(
+                f"{self.base_url}/api/onboarding/liveness",
+                headers=headers,
+                json=bad_payload,
+                timeout=5,
+            )
+            self.assertEqual(bad_res.status_code, 422, bad_res.text)
+
+        # User remains unapproved until a valid face snapshot is submitted
+        me_res = requests.get(f"{self.base_url}/api/dashboard/summary", headers=headers, timeout=5)
+        self.assertEqual(me_res.json()["user"]["kycStatus"], "not_started")
+
+        # 2. Valid PNG/JPEG face capture stores document in kyc_documents and auto-approves KYC
+        ok_res = requests.post(
+            f"{self.base_url}/api/onboarding/liveness",
+            headers=headers,
+            json={"image_data": TEST_FACE_PNG_DATA_URI},
+            timeout=5,
+        )
+        self.assertEqual(ok_res.status_code, 200, ok_res.text)
+        body = ok_res.json()
+        self.assertEqual(body["user"]["kycStatus"], "approved")
+        self.assertTrue(body["user"]["onboardingCompleted"])
+        self.assertEqual(body["user"]["tier"], "Tier 2")
+        self.assertTrue(body["liveness"]["approved"])
+
+        with database.db_session() as conn:
+            doc = conn.execute(
+                "SELECT method, content_type, status, file_size FROM kyc_documents WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            self.assertIsNotNone(doc)
+            self.assertEqual(doc["method"], "liveness_selfie")
+            self.assertEqual(doc["content_type"], "image/png")
+            self.assertEqual(doc["status"], "approved")
+            self.assertGreater(doc["file_size"], 0)
 
 
 if __name__ == "__main__":
