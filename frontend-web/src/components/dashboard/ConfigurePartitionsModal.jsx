@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Modal from "../Modal";
 import { AuthAlert } from "../auth/AuthFormFields";
+import { useBankAccountLookup } from "../../hooks/useBankAccountLookup";
+import BankAccountVerifier from "./BankAccountVerifier";
 import {
   PARTITION_WIZARD_STEPS,
   PAYDAY_OPTIONS,
@@ -8,7 +10,6 @@ import {
   computeRuleMonthlyAmount,
   formatNaira,
 } from "../../pages/dashboard/dashboardData";
-import { destinationsService } from "../../services/destinationsService";
 
 const CATEGORIES = [
   "Emergency",
@@ -109,8 +110,7 @@ export default function ConfigurePartitionsModal({
   const [cvv, setCvv] = useState("");
   const [cardPin, setCardPin] = useState("");
   const [showPin, setShowPin] = useState(false);
-  const [bankName, setBankName] = useState("");
-  const [bankAccountNumber, setBankAccountNumber] = useState("");
+  const paymentBankLookup = useBankAccountLookup({ banks });
 
   // Step 3: Wallet
   const [walletName, setWalletName] = useState("");
@@ -121,13 +121,9 @@ export default function ConfigurePartitionsModal({
   const [createdWallet, setCreatedWallet] = useState(null);
 
   // Step 4: Beneficiary
-  const [benBank, setBenBank] = useState("");
-  const [benAccount, setBenAccount] = useState("");
+  const recipientBankLookup = useBankAccountLookup({ banks });
   const [benCategory, setBenCategory] = useState("Emergency");
   const [benNarration, setBenNarration] = useState("");
-  const [benResolvedName, setBenResolvedName] = useState("");
-  const [benResolving, setBenResolving] = useState(false);
-  const [benLookupError, setBenLookupError] = useState("");
   const [createdBeneficiary, setCreatedBeneficiary] = useState(null);
 
   // Step 5: Split Rule
@@ -142,36 +138,6 @@ export default function ConfigurePartitionsModal({
   );
   const [ruleMethod, setRuleMethod] = useState("fixed");
   const [ruleValue, setRuleValue] = useState("");
-
-  useEffect(() => {
-    const digits = benAccount.replace(/\D/g, "");
-    if (!benBank || digits.length !== 10) return undefined;
-
-    let cancelled = false;
-    destinationsService
-      .resolveBankAccount({ bankName: benBank, accountNumber: digits })
-      .then((res) => {
-        if (!cancelled) {
-          setBenResolvedName(res?.accountName || "");
-          setBenLookupError("");
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setBenResolvedName("");
-          setBenLookupError(
-            err?.message || "Account could not be verified for this bank.",
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setBenResolving(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [benBank, benAccount]);
 
   const activeAccent =
     WALLET_ACCENT_OPTIONS.find((item) => item.id === walletAccent) ??
@@ -227,12 +193,19 @@ export default function ConfigurePartitionsModal({
         return;
       }
     } else {
-      if (!bankName) {
+      if (!paymentBankLookup.bankName) {
         setError("Please select your bank.");
         return;
       }
-      if (bankAccountNumber.replace(/\D/g, "").length !== 10) {
+      if (paymentBankLookup.accountNumber.length !== 10) {
         setError("Please enter a valid 10-digit account number.");
+        return;
+      }
+      if (!paymentBankLookup.isVerified) {
+        setError(
+          paymentBankLookup.lookupError ||
+            "Please wait for live bank account verification to succeed.",
+        );
         return;
       }
     }
@@ -276,16 +249,19 @@ export default function ConfigurePartitionsModal({
 
   const handleStep4Submit = async (e) => {
     e.preventDefault();
-    if (!benBank) {
+    if (!recipientBankLookup.bankName) {
       setError("Please select a bank name.");
       return;
     }
-    if (benAccount.length !== 10) {
+    if (recipientBankLookup.accountNumber.length !== 10) {
       setError("Account number must be exactly 10 digits.");
       return;
     }
-    if (!benResolvedName) {
-      setError(benLookupError || "Please verify a valid 10-digit bank account.");
+    if (!recipientBankLookup.isVerified) {
+      setError(
+        recipientBankLookup.lookupError ||
+          "Please verify a valid 10-digit bank account.",
+      );
       return;
     }
 
@@ -293,9 +269,10 @@ export default function ConfigurePartitionsModal({
     setError("");
     try {
       const savedBen = await onSaveBeneficiary?.({
-        name: benResolvedName,
-        bankName: benBank,
-        accountNumber: benAccount,
+        name: recipientBankLookup.resolvedName,
+        bankCode: recipientBankLookup.bankCode,
+        bankName: recipientBankLookup.bankName,
+        accountNumber: recipientBankLookup.accountNumber,
         category: benCategory,
         narration: benNarration.trim(),
       });
@@ -388,11 +365,14 @@ export default function ConfigurePartitionsModal({
             expectedPayday,
           },
           paymentMethod:
-            paymentType === "bank" && bankName
+            paymentType === "bank" && paymentBankLookup.isVerified
               ? {
                   type: "bank",
-                  provider: bankName,
-                  last4: bankAccountNumber.slice(-4),
+                  provider: paymentBankLookup.bankName,
+                  bankCode: paymentBankLookup.bankCode,
+                  accountNumber: paymentBankLookup.accountNumber,
+                  accountName: paymentBankLookup.resolvedName,
+                  last4: paymentBankLookup.accountNumber.slice(-4),
                 }
               : cardNumber
                 ? {
@@ -753,54 +733,27 @@ export default function ConfigurePartitionsModal({
               </div>
             </div>
           ) : (
-            <div className="space-y-3.5">
-              <div>
-                <label
-                  htmlFor="wizard-bank-select"
-                  className="mb-1.5 block text-xs text-[#475467]"
-                >
-                  Select your bank
-                </label>
-                <select
-                  id="wizard-bank-select"
-                  value={bankName}
-                  onChange={(e) => {
-                    setBankName(e.target.value);
-                    if (error) setError("");
-                  }}
-                  className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
-                >
-                  <option value="">Select bank</option>
-                  {banks.map((bank) => (
-                    <option key={bank} value={bank}>
-                      {bank}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="wizard-bank-account"
-                  className="mb-1.5 block text-xs text-[#475467]"
-                >
-                  What&apos;s your account number
-                </label>
-                <input
-                  id="wizard-bank-account"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={10}
-                  value={bankAccountNumber}
-                  onChange={(e) => {
-                    setBankAccountNumber(e.target.value.replace(/\D/g, "").slice(0, 10));
-                    if (error) setError("");
-                  }}
-                  placeholder="e.g 0123456789"
-                  className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
-                />
-              </div>
-            </div>
+            <BankAccountVerifier
+              banks={paymentBankLookup.bankOptions}
+              bankCode={paymentBankLookup.bankCode}
+              bankName={paymentBankLookup.bankName}
+              accountNumber={paymentBankLookup.accountNumber}
+              resolvedName={paymentBankLookup.resolvedName}
+              resolving={paymentBankLookup.resolving}
+              lookupError={paymentBankLookup.lookupError}
+              idPrefix="wizard-payment"
+              bankLabel="Select your bank"
+              accountLabel="Account Number"
+              accountPlaceholder="e.g 0123456789"
+              onSelectBank={(bank) => {
+                paymentBankLookup.selectBank(bank);
+                if (error) setError("");
+              }}
+              onAccountNumberChange={(raw) => {
+                paymentBankLookup.changeAccountNumber(raw);
+                if (error) setError("");
+              }}
+            />
           )}
 
           <div className="grid grid-cols-2 gap-3 pt-2">
@@ -813,7 +766,11 @@ export default function ConfigurePartitionsModal({
             </button>
             <button
               type="submit"
-              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+              disabled={
+                paymentType === "bank" &&
+                (paymentBankLookup.resolving || !paymentBankLookup.isVerified)
+              }
+              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               {paymentType === "card" ? "Link Card" : "Link Bank Account"}
             </button>
@@ -972,111 +929,46 @@ export default function ConfigurePartitionsModal({
             Create First Recipient/Beneficiary
           </h3>
 
+          <BankAccountVerifier
+            banks={recipientBankLookup.bankOptions}
+            bankCode={recipientBankLookup.bankCode}
+            bankName={recipientBankLookup.bankName}
+            accountNumber={recipientBankLookup.accountNumber}
+            resolvedName={recipientBankLookup.resolvedName}
+            resolving={recipientBankLookup.resolving}
+            lookupError={recipientBankLookup.lookupError}
+            disabled={submitting}
+            idPrefix="wizard-ben"
+            onSelectBank={(bank) => {
+              recipientBankLookup.selectBank(bank);
+              if (error) setError("");
+            }}
+            onAccountNumberChange={(raw) => {
+              recipientBankLookup.changeAccountNumber(raw);
+              if (error) setError("");
+            }}
+          />
+
           <div>
             <label
-              htmlFor="wizard-ben-bank"
+              htmlFor="wizard-ben-category"
               className="mb-1.5 block text-xs font-medium text-[#344054]"
             >
-              Bank Name <span className="text-[#33A7F5]">*</span>
+              Select Category
             </label>
             <select
-              id="wizard-ben-bank"
+              id="wizard-ben-category"
               disabled={submitting}
-              value={benBank}
-              onChange={(e) => {
-                const next = e.target.value;
-                setBenBank(next);
-                setBenLookupError("");
-                if (error) setError("");
-                if (next && benAccount.length === 10) {
-                  setBenResolving(true);
-                  setBenResolvedName("");
-                } else {
-                  setBenResolving(false);
-                  setBenResolvedName("");
-                }
-              }}
+              value={benCategory}
+              onChange={(e) => setBenCategory(e.target.value)}
               className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
             >
-              <option value="">Select bank</option>
-              {banks.map((bank) => (
-                <option key={bank} value={bank}>
-                  {bank}
+              {CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
                 </option>
               ))}
             </select>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="wizard-ben-account"
-                className="mb-1.5 block text-xs font-medium text-[#344054]"
-              >
-                Account Number (10 Digits)
-              </label>
-              <input
-                id="wizard-ben-account"
-                type="text"
-                inputMode="numeric"
-                maxLength={10}
-                disabled={submitting}
-                value={benAccount}
-                onChange={(e) => {
-                  const digits = e.target.value.replace(/\D/g, "").slice(0, 10);
-                  setBenAccount(digits);
-                  setBenLookupError("");
-                  if (error) setError("");
-                  if (benBank && digits.length === 10) {
-                    setBenResolving(true);
-                    setBenResolvedName("");
-                  } else {
-                    setBenResolving(false);
-                    setBenResolvedName("");
-                  }
-                }}
-                placeholder="e.g 1234567898"
-                className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
-              />
-              {benResolving && (
-                <p className="mt-1.5 text-xs text-[#667085]">
-                  Resolving account name...
-                </p>
-              )}
-              {!benResolving && benResolvedName && (
-                <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#16A34A]">
-                  <span>{benResolvedName}</span>
-                  <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#16A34A] text-[9px] text-white">
-                    ✓
-                  </span>
-                </p>
-              )}
-              {!benResolving && benLookupError && (
-                <p className="mt-1.5 text-xs text-red-600">{benLookupError}</p>
-              )}
-            </div>
-
-            <div>
-              <label
-                htmlFor="wizard-ben-category"
-                className="mb-1.5 block text-xs font-medium text-[#344054]"
-              >
-                Select Category
-              </label>
-              <select
-                id="wizard-ben-category"
-                disabled={submitting}
-                value={benCategory}
-                onChange={(e) => setBenCategory(e.target.value)}
-                className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
-              >
-                {CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
           </div>
 
           <div>
@@ -1116,8 +1008,12 @@ export default function ConfigurePartitionsModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || benResolving}
-              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
+              disabled={
+                submitting ||
+                recipientBankLookup.resolving ||
+                !recipientBankLookup.isVerified
+              }
+              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               {submitting ? "Saving..." : "Create Split Rule"}
             </button>

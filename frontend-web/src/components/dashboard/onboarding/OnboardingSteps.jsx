@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useFaceDetectionCamera } from "../../../hooks/useFaceDetectionCamera";
 import { AuthAlert, AuthSubmitButton } from "../../auth/AuthFormFields";
 
 const COUNTRY_OPTIONS = [
@@ -29,19 +30,47 @@ const NIGERIA_METHODS = [
 const INTERNATIONAL_METHODS = [
   {
     id: "passport",
-    label: "International Passport",
+    label: "Passport",
     shortLabel: "Passport",
-    placeholder: "e.g., A09482711",
-    hint: "Enter the passport number shown on your government-issued travel document. All details are encrypted in transit.",
   },
   {
     id: "license",
     label: "Driver's License",
     shortLabel: "Driver's License",
-    placeholder: "e.g., DL-8849201",
-    hint: "Enter your active driver's license identifier. All details are encrypted in transit and never stored in plaintext.",
   },
 ];
+
+const MAX_DOC_BYTES = 2 * 1024 * 1024;
+const ALLOWED_DOC_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "application/pdf",
+]);
+const ALLOWED_DOC_EXTENSIONS = [".png", ".jpg", ".jpeg", ".pdf"];
+
+function formatFileSize(bytes) {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function validateDocumentFile(file) {
+  if (!file) return "Please upload your Passport or Driver's License document.";
+  const lower = (file.name || "").toLowerCase();
+  const hasValidExt = ALLOWED_DOC_EXTENSIONS.some((ext) => lower.endsWith(ext));
+  const hasValidMime = ALLOWED_DOC_TYPES.has((file.type || "").toLowerCase());
+  if (!hasValidExt || !hasValidMime) {
+    return "Unsupported file format. Please upload a PNG, JPG, or PDF file.";
+  }
+  if (file.size <= 0) {
+    return "Selected file appears to be empty.";
+  }
+  if (file.size > MAX_DOC_BYTES) {
+    return "File size exceeds 2MB. Please upload a smaller PNG, JPG, or PDF file.";
+  }
+  return "";
+}
 
 const PHONE_RULES_BY_DIAL_CODE = {
   "+234": { min: 10, max: 11, label: "Nigeria" },
@@ -207,7 +236,9 @@ export function ProfileBasicsStep({ values, onChange, onContinue }) {
  */
 export function IdentityVerificationStep({ values, onChange, onVerify }) {
   const [error, setError] = useState("");
+  const [dragActive, setDragActive] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const fileInputRef = useRef(null);
 
   const methods =
     values.region === "nigeria" ? NIGERIA_METHODS : INTERNATIONAL_METHODS;
@@ -221,33 +252,46 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
       region: nextRegion,
       method: nextMethods[0].id,
       idNumber: "",
+      documentFile: null,
     });
+    setError("");
+  };
+
+  const handleFileChosen = (file) => {
+    if (!file) return;
+    const fileErr = validateDocumentFile(file);
+    if (fileErr) {
+      setError(fileErr);
+      return;
+    }
+    onChange({ documentFile: file });
     setError("");
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    const cleaned = (values.idNumber || "").trim();
     if (values.region === "nigeria") {
+      const cleaned = (values.idNumber || "").trim();
       if (!/^\d{11}$/.test(cleaned)) {
         setError(`Please enter a valid 11-digit ${activeMethod.shortLabel}.`);
         return;
       }
     } else {
-      if (!(values.legalName || "").trim()) {
-        setError("Legal full name is required for international verification.");
+      if ((values.legalName || "").trim().length < 2) {
+        setError("Please enter your full legal name as shown on your ID.");
         return;
       }
       if (!(values.dateOfBirth || "").trim()) {
-        setError("Date of birth is required for international verification.");
+        setError("Please enter your date of birth.");
         return;
       }
-      if (!(values.residentialAddress || "").trim()) {
-        setError("Residential address is required for international verification.");
+      if ((values.residentialAddress || "").trim().length < 5) {
+        setError("Please enter your current residential address.");
         return;
       }
-      if (cleaned.length < 6) {
-        setError(`Please enter a valid ${activeMethod.shortLabel} number.`);
+      const docErr = validateDocumentFile(values.documentFile);
+      if (docErr) {
+        setError(docErr);
         return;
       }
     }
@@ -257,7 +301,12 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
     try {
       await onVerify(activeMethod);
     } catch (err) {
-      setError(err?.message || "Failed to initiate identity verification.");
+      setError(
+        err?.message ||
+          (values.region === "nigeria"
+            ? "Failed to initiate identity verification."
+            : "Failed to upload identity document."),
+      );
     } finally {
       setSubmitting(false);
     }
@@ -353,36 +402,36 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
         </div>
       </div>
 
-      {values.region === "international" && (
-        <div className="mt-4 space-y-3 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-4">
-          <div>
-            <label
-              htmlFor="onboarding-legal-name"
-              className="mb-1 block text-xs font-medium text-[#344054]"
-            >
-              Legal Full Name <span className="text-[#33A7F5]">*</span>
-            </label>
-            <input
-              id="onboarding-legal-name"
-              type="text"
-              disabled={submitting}
-              value={values.legalName || ""}
-              onChange={(e) => {
-                onChange({ legalName: e.target.value });
-                if (error) setError("");
-              }}
-              placeholder="As shown on your identity document"
-              className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
-            />
-          </div>
+      {values.region === "international" ? (
+        <div className="mt-4 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label
+                htmlFor="onboarding-legal-name"
+                className="mb-1.5 block text-xs font-medium text-[#344054]"
+              >
+                Full Legal Name
+              </label>
+              <input
+                id="onboarding-legal-name"
+                type="text"
+                disabled={submitting}
+                value={values.legalName || ""}
+                onChange={(e) => {
+                  onChange({ legalName: e.target.value });
+                  if (error) setError("");
+                }}
+                placeholder="As shown on ID document"
+                className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              />
+            </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label
                 htmlFor="onboarding-dob"
-                className="mb-1 block text-xs font-medium text-[#344054]"
+                className="mb-1.5 block text-xs font-medium text-[#344054]"
               >
-                Date of Birth <span className="text-[#33A7F5]">*</span>
+                Date of Birth
               </label>
               <input
                 id="onboarding-dob"
@@ -396,205 +445,362 @@ export function IdentityVerificationStep({ values, onChange, onVerify }) {
                 className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
               />
             </div>
-
-            <div>
-              <label
-                htmlFor="onboarding-address"
-                className="mb-1 block text-xs font-medium text-[#344054]"
-              >
-                Residential Address <span className="text-[#33A7F5]">*</span>
-              </label>
-              <input
-                id="onboarding-address"
-                type="text"
-                disabled={submitting}
-                value={values.residentialAddress || ""}
-                onChange={(e) => {
-                  onChange({ residentialAddress: e.target.value });
-                  if (error) setError("");
-                }}
-                placeholder="Street, city, postal code"
-                className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
-              />
-            </div>
           </div>
 
-          <p className="text-[11px] text-[#667085]">
-            International submissions undergo compliance review before financial
-            splits are unlocked.
+          <div>
+            <label
+              htmlFor="onboarding-residential-address"
+              className="mb-1.5 block text-xs font-medium text-[#344054]"
+            >
+              Residential Address
+            </label>
+            <input
+              id="onboarding-residential-address"
+              type="text"
+              disabled={submitting}
+              value={values.residentialAddress || ""}
+              onChange={(e) => {
+                onChange({ residentialAddress: e.target.value });
+                if (error) setError("");
+              }}
+              placeholder="Street address, city, postal code"
+              className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+            />
+          </div>
+
+          <input
+            ref={fileInputRef}
+            id="onboarding-document-file"
+            type="file"
+            accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf"
+            disabled={submitting}
+            onChange={(e) => {
+              const selected = e.target.files?.[0];
+              handleFileChosen(selected);
+              e.target.value = "";
+            }}
+            className="hidden"
+          />
+
+          {!values.documentFile ? (
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => !submitting && fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if ((e.key === "Enter" || e.key === " ") && !submitting) {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (!submitting) setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                if (!submitting) {
+                  handleFileChosen(e.dataTransfer?.files?.[0]);
+                }
+              }}
+              aria-label={`Upload ${activeMethod.label} document`}
+              className={`flex flex-col items-center justify-center rounded-xl border px-4 py-7 text-center transition cursor-pointer ${
+                dragActive
+                  ? "border-[#33A7F5] bg-[#EFF8FF]/70"
+                  : error
+                    ? "border-red-300 bg-red-50/30"
+                    : "border-gray-200 bg-white hover:border-[#33A7F5]/60 hover:bg-[#F9FAFB]"
+              }`}
+            >
+              <span
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-[#F2F4F7] text-[#475467]"
+                aria-hidden="true"
+              >
+                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                </svg>
+              </span>
+              <p className="mt-3 text-xs sm:text-sm text-[#475467]">
+                <strong className="font-semibold text-[#101828]">Click to upload</strong>{" "}
+                or drag and drop
+              </p>
+              <p className="mt-1 text-[11px] text-[#667085]">
+                PNG, JPG, PDF (up to 2MB)
+              </p>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-[#D1E9FF] bg-[#EFF8FF]/50 px-4 py-3.5">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white border border-[#D1E9FF] text-xs font-semibold text-[#0B5A91]">
+                  {values.documentFile.name.toLowerCase().endsWith(".pdf") ? "PDF" : "IMG"}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs sm:text-sm font-medium text-[#101828]">
+                    {values.documentFile.name}
+                  </p>
+                  <p className="text-[11px] text-[#667085]">
+                    {activeMethod.label} &middot; {formatFileSize(values.documentFile.size)}
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="rounded-lg border border-[#EAECF0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#344054] hover:bg-gray-50 cursor-pointer"
+                >
+                  Replace
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    onChange({ documentFile: null });
+                    setError("");
+                  }}
+                  className="rounded-lg px-2 py-1.5 text-xs font-medium text-[#B42318] hover:bg-red-50 cursor-pointer"
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          )}
+
+          {submitting && (
+            <div className="mt-3 space-y-1">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EAECF0]">
+                <div className="h-full w-2/3 animate-pulse rounded-full bg-[#33A7F5]" />
+              </div>
+              <p className="text-[11px] text-[#667085]">
+                Encrypting and uploading your {activeMethod.shortLabel} for review...
+              </p>
+            </div>
+          )}
+
+          {error && <p className="mt-1.5 text-xs text-red-600">{error}</p>}
+        </div>
+      ) : (
+        <div className="mt-4">
+          <label htmlFor="onboarding-id-number" className="sr-only">
+            {activeMethod.label}
+          </label>
+          <input
+            id="onboarding-id-number"
+            type="text"
+            disabled={submitting}
+            value={values.idNumber}
+            onChange={(e) => {
+              onChange({ idNumber: e.target.value });
+              if (error) setError("");
+            }}
+            placeholder={activeMethod.placeholder}
+            aria-invalid={Boolean(error)}
+            className={`w-full rounded-xl border bg-white px-3.5 py-3 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:ring-2 ${
+              error
+                ? "border-red-400 focus:border-red-500 focus:ring-red-500/20"
+                : "border-gray-200 focus:border-[#33A7F5] focus:ring-[#33A7F5]/20"
+            }`}
+          />
+          {error && <p className="mt-1.5 text-xs text-red-600">{error}</p>}
+          <p className="mt-2 text-[11px] leading-relaxed text-[#667085]">
+            {activeMethod.hint}
           </p>
         </div>
       )}
 
-      <div className="mt-4">
-        <label htmlFor="onboarding-id-number" className="sr-only">
-          {activeMethod.label}
-        </label>
-        <input
-          id="onboarding-id-number"
-          type="text"
-          disabled={submitting}
-          value={values.idNumber}
-          onChange={(e) => {
-            onChange({ idNumber: e.target.value });
-            if (error) setError("");
-          }}
-          placeholder={activeMethod.placeholder}
-          aria-invalid={Boolean(error)}
-          className={`w-full rounded-xl border bg-white px-3.5 py-3 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:ring-2 ${
-            error
-              ? "border-red-400 focus:border-red-500 focus:ring-red-500/20"
-              : "border-gray-200 focus:border-[#33A7F5] focus:ring-[#33A7F5]/20"
-          }`}
-        />
-        {error && <p className="mt-1.5 text-xs text-red-600">{error}</p>}
-        <p className="mt-2 text-[11px] leading-relaxed text-[#667085]">
-          {activeMethod.hint}
-        </p>
-      </div>
-
       <AuthSubmitButton
         isLoading={submitting}
-        loadingText={`Sending ${activeMethod.shortLabel} OTP...`}
+        loadingText={
+          values.region === "international"
+            ? "Submitting for review..."
+            : `Sending ${activeMethod.shortLabel} OTP...`
+        }
         className="mt-8"
       >
-        Verify {activeMethod.shortLabel}
+        {values.region === "international"
+          ? "Submit for verification"
+          : `Verify ${activeMethod.shortLabel}`}
       </AuthSubmitButton>
     </form>
   );
 }
 
 /**
- * Step 3: Biometric Liveness Verification with webcam capture & API submission.
+ * Step 3: Live Camera & Real-Time Face Detection KYC Verification.
  */
 export function BiometricLivenessStep({ onCapture }) {
-  const videoRef = useRef(null);
-  const [cameraActive, setCameraActive] = useState(false);
-  const [capturing, setCapturing] = useState(false);
-  const [error, setError] = useState("");
+  const {
+    videoRef,
+    cameraState,
+    cameraError,
+    faceStatus,
+    statusMessage,
+    isValidFace,
+    previewDataUrl,
+    captureSnapshot,
+    retake,
+    retryCamera,
+  } = useFaceDetectionCamera();
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
 
-  useEffect(() => {
-    let activeStream = null;
-    let cancelled = false;
-
-    async function startCamera() {
-      if (!navigator.mediaDevices?.getUserMedia) return;
-      try {
-        activeStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "user" },
-          audio: false,
-        });
-        if (cancelled) {
-          activeStream.getTracks().forEach((track) => track.stop());
-          return;
-        }
-        if (videoRef.current) {
-          videoRef.current.srcObject = activeStream;
-          setCameraActive(true);
-        }
-      } catch {
-        setCameraActive(false);
-      }
-    }
-
-    startCamera();
-
-    return () => {
-      cancelled = true;
-      if (activeStream) {
-        activeStream.getTracks().forEach((track) => track.stop());
-      }
-    };
-  }, []);
-
-  const handleTakeShot = async () => {
-    setCapturing(true);
-    setError("");
-    let snapshotData = null;
-
-    if (cameraActive && videoRef.current) {
-      try {
-        const canvas = document.createElement("canvas");
-        canvas.width = videoRef.current.videoWidth || 320;
-        canvas.height = videoRef.current.videoHeight || 240;
-        const ctx = canvas.getContext("2d");
-        ctx?.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-        snapshotData = canvas.toDataURL("image/jpeg", 0.7);
-      } catch {
-        snapshotData = null;
-      }
-    }
-
-    try {
-      await onCapture?.(snapshotData);
-    } catch (err) {
-      setError(err?.message || "Liveness verification failed. Please retry.");
-    } finally {
-      setCapturing(false);
+  const handleCaptureFrame = () => {
+    setSubmitError("");
+    const snapshot = captureSnapshot();
+    if (!snapshot) {
+      setSubmitError("Position one face clearly inside the oval frame before capturing.");
     }
   };
+
+  const handleRetake = () => {
+    setSubmitError("");
+    retake();
+  };
+
+  const handleSubmitSnapshot = async () => {
+    if (!previewDataUrl) return;
+    setSubmitting(true);
+    setSubmitError("");
+    try {
+      await onCapture?.(previewDataUrl);
+    } catch (err) {
+      setSubmitError(err?.message || "Face verification failed. Please retake and try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const ringClass = previewDataUrl || isValidFace
+    ? "border-[#16A34A] shadow-[0_0_0_999px_rgba(255,255,255,0.42)]"
+    : faceStatus === "multiple"
+      ? "border-[#F04438] shadow-[0_0_0_999px_rgba(255,255,255,0.5)]"
+      : "border-[#33A7F5] shadow-[0_0_0_999px_rgba(255,255,255,0.48)]";
+
+  const statusTone = previewDataUrl || isValidFace
+    ? "border-[#ABEFC6] bg-[#ECFDF3] text-[#027A48]"
+    : faceStatus === "multiple"
+      ? "border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]"
+      : "border-[#D1E9FF] bg-[#EFF8FF] text-[#175CD3]";
 
   return (
     <div className="mx-auto w-full max-w-[500px] py-4 sm:py-6">
       <h2 className="text-xl sm:text-2xl font-medium text-[#101828]">
-        Biometric Liveness Verification
+        Live Face Verification
       </h2>
       <p className="mt-1.5 text-xs sm:text-sm text-[#667085]">
-        Ensure you are in good lighting. Look directly into the camera frame.
+        Use your front camera in good lighting. Center a single face inside the oval guide to unlock Capture &amp; Continue.
       </p>
 
-      <AuthAlert variant="error" message={error} />
+      <AuthAlert variant="error" message={submitError || cameraError} />
 
       <div className="relative mt-6 flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_center,#F9FAFB_0%,#EEF2F6_100%)]">
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          className={`absolute inset-0 h-full w-full object-cover ${
-            cameraActive ? "opacity-100" : "opacity-0 pointer-events-none"
-          }`}
-        />
+        {previewDataUrl ? (
+          <img
+            src={previewDataUrl}
+            alt="Captured face verification preview"
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        ) : (
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className={`absolute inset-0 h-full w-full -scale-x-100 object-cover ${
+              cameraState === "ready" ? "opacity-100" : "opacity-0 pointer-events-none"
+            }`}
+          />
+        )}
 
-        {!cameraActive && (
-          <div
-            aria-hidden="true"
-            className="flex flex-col items-center justify-center text-[#98A2B3]"
-          >
-            <svg className="h-24 w-24" viewBox="0 0 96 96" fill="none">
-              <circle cx="48" cy="36" r="16" fill="#CBD5E1" />
-              <path
-                d="M22 78c0-13.255 11.64-24 26-24s26 10.745 26 24"
-                fill="#CBD5E1"
-              />
-            </svg>
+        {cameraState === "error" && !previewDataUrl && (
+          <div className="relative z-20 flex flex-col items-center justify-center px-6 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#FEF3F2] text-[#B42318]">
+              <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M4 6h8a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2V8a2 2 0 012-2z" />
+              </svg>
+            </div>
+            <p className="mt-3 text-xs font-medium text-[#101828]">Camera unavailable</p>
+            <button
+              type="button"
+              onClick={retryCamera}
+              className="mt-3 min-h-[44px] rounded-xl border border-[#D0D5DD] bg-white px-4 py-2 text-xs font-medium text-[#344054] hover:bg-[#F9FAFB] cursor-pointer"
+            >
+              Retry Camera
+            </button>
           </div>
         )}
 
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none relative z-10 h-40 w-40 sm:h-48 sm:w-48 rounded-full border-[3.5px] transition-all ${
-            capturing
-              ? "scale-95 border-[#33A7F5] shadow-[0_0_0_999px_rgba(255,255,255,0.6)]"
-              : "border-[#16A34A] shadow-[0_0_0_999px_rgba(255,255,255,0.45)]"
-          }`}
-        />
+        {cameraState === "initializing" && !previewDataUrl && (
+          <div className="relative z-20 flex flex-col items-center justify-center text-center">
+            <span className="h-8 w-8 animate-spin rounded-full border-2 border-[#33A7F5] border-t-transparent" />
+            <p className="mt-3 text-xs font-medium text-[#475467]">
+              Initializing camera &amp; face detector...
+            </p>
+          </div>
+        )}
+
+        {cameraState === "ready" && (
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none relative z-10 h-44 w-36 sm:h-52 sm:w-44 rounded-full border-[3.5px] transition-colors duration-200 ${ringClass}`}
+          />
+        )}
       </div>
 
-      <p className="mt-3.5 text-center text-xs font-medium text-[#101828]">
-        Position your face inside the oval
-      </p>
+      {cameraState === "ready" && (
+        <div className="mt-3.5 flex justify-center">
+          <span
+            role="status"
+            aria-live="polite"
+            className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1 text-xs font-medium ${statusTone}`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                previewDataUrl || isValidFace
+                  ? "bg-[#16A34A]"
+                  : faceStatus === "multiple"
+                    ? "bg-[#F04438]"
+                    : "bg-[#33A7F5]"
+              }`}
+            />
+            {previewDataUrl ? "Face snapshot ready — review and submit" : statusMessage}
+          </span>
+        </div>
+      )}
 
-      <AuthSubmitButton
-        type="button"
-        onClick={handleTakeShot}
-        isLoading={capturing}
-        loadingText="Verifying liveness..."
-        className="mt-5"
-        disabled={capturing}
-      >
-        Take shot
-      </AuthSubmitButton>
+      {previewDataUrl ? (
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={handleRetake}
+            className="min-h-[44px] rounded-xl border border-[#D0D5DD] bg-white py-3 text-sm font-medium text-[#344054] transition hover:bg-[#F9FAFB] disabled:opacity-60 cursor-pointer"
+          >
+            Retake
+          </button>
+          <AuthSubmitButton
+            type="button"
+            onClick={handleSubmitSnapshot}
+            isLoading={submitting}
+            loadingText="Approving KYC..."
+            disabled={submitting}
+          >
+            Submit Verification
+          </AuthSubmitButton>
+        </div>
+      ) : (
+        <AuthSubmitButton
+          type="button"
+          onClick={handleCaptureFrame}
+          className="mt-5"
+          disabled={cameraState !== "ready" || !isValidFace}
+        >
+          Capture &amp; Continue
+        </AuthSubmitButton>
+      )}
     </div>
   );
 }

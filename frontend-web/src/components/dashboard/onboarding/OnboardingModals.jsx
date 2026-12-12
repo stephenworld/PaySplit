@@ -142,6 +142,7 @@ export function IdentityApprovedModal({
   isOpen,
   methodLabel = "BVN",
   isPendingReview = false,
+  dvaInfo = null,
   onContinue,
   onClose,
 }) {
@@ -185,6 +186,20 @@ export function IdentityApprovedModal({
             ? `Your ${methodLabel} details and liveness check have been received and are pending compliance review.`
             : `Your ${methodLabel} and liveness check have been authenticated by the provider.`}
         </p>
+
+        {!isPendingReview && dvaInfo?.dvaStatus === "active" && dvaInfo?.accountNumber && (
+          <div className="relative mt-4 rounded-xl border border-[#D1E9FF] bg-[#EFF8FF]/70 px-3.5 py-2.5 text-left text-xs">
+            <p className="font-medium text-[#0B5A91]">Dedicated Salary Account Ready</p>
+            <p className="mt-0.5 font-semibold text-[#101828]">
+              {dvaInfo.accountNumber} &middot; {dvaInfo.bankName}
+            </p>
+          </div>
+        )}
+        {!isPendingReview && dvaInfo?.dvaStatus === "pending" && (
+          <p className="relative mt-3 text-xs text-[#0B5A91]">
+            Your dedicated receiving account is being finalized by Paystack.
+          </p>
+        )}
 
         <button
           type="button"

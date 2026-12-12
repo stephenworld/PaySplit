@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Modal from "../../Modal";
 import { AuthAlert } from "../../auth/AuthFormFields";
-import { destinationsService } from "../../../services/destinationsService";
+import { useBankAccountLookup } from "../../../hooks/useBankAccountLookup";
+import BankAccountVerifier from "../BankAccountVerifier";
 
 const BENEFICIARY_CATEGORIES = [
   "Family",
@@ -26,102 +27,45 @@ export default function BeneficiaryModal({
 }) {
   const isEditing = Boolean(initialBeneficiary);
 
-  const [bankName, setBankName] = useState(
-    initialBeneficiary?.bankName ?? "",
-  );
-  const [accountNumber, setAccountNumber] = useState(
-    initialBeneficiary?.accountNumber ?? "",
-  );
+  const bankLookup = useBankAccountLookup({
+    banks,
+    initialBankCode: initialBeneficiary?.bankCode ?? "",
+    initialBankName: initialBeneficiary?.bankName ?? "",
+    initialAccountNumber: initialBeneficiary?.accountNumber ?? "",
+    initialResolvedName: initialBeneficiary?.name ?? "",
+  });
+
   const [category, setCategory] = useState(
     initialBeneficiary?.category ?? "Family",
   );
   const [narration, setNarration] = useState(
     initialBeneficiary?.narration ?? "",
   );
-  const [resolving, setResolving] = useState(false);
-  const [resolvedName, setResolvedName] = useState(
-    initialBeneficiary?.name ?? "",
-  );
-  const [lookupError, setLookupError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    const digits = accountNumber.replace(/\D/g, "");
-    if (!bankName || digits.length !== 10) return undefined;
-
-    let cancelled = false;
-    destinationsService
-      .resolveBankAccount({ bankName, accountNumber: digits })
-      .then((res) => {
-        if (!cancelled) {
-          setResolvedName(res?.accountName || "");
-          setLookupError("");
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setResolvedName("");
-          setLookupError(
-            err?.message || "Account could not be verified for this bank.",
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setResolving(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [bankName, accountNumber]);
-
-  const handleAccountChange = (raw) => {
-    const digits = raw.replace(/\D/g, "").slice(0, 10);
-    setAccountNumber(digits);
-    setLookupError("");
-    if (error) setError("");
-    if (bankName && digits.length === 10) {
-      setResolving(true);
-      setResolvedName("");
-    } else {
-      setResolving(false);
-      setResolvedName("");
-    }
-  };
-
-  const handleBankChange = (nextBank) => {
-    setBankName(nextBank);
-    setLookupError("");
-    if (error) setError("");
-    if (nextBank && accountNumber.length === 10) {
-      setResolving(true);
-      setResolvedName("");
-    } else {
-      setResolving(false);
-      setResolvedName("");
-    }
-  };
-
   const handleSubmit = async (triggerRuleFlow) => {
-    if (!bankName) {
+    if (!bankLookup.bankName) {
       setError("Please select a bank name.");
       return;
     }
-    if (accountNumber.length !== 10) {
+    if (bankLookup.accountNumber.length !== 10) {
       setError("Account number must be exactly 10 digits.");
       return;
     }
-    if (!resolvedName) {
-      setError(lookupError || "Please verify a valid 10-digit bank account.");
+    if (!bankLookup.isVerified) {
+      setError(
+        bankLookup.lookupError || "Please verify a valid 10-digit bank account.",
+      );
       return;
     }
 
     const payload = {
       id: initialBeneficiary?.id,
-      name: resolvedName,
-      bankName,
-      accountNumber,
+      name: bankLookup.resolvedName,
+      bankCode: bankLookup.bankCode,
+      bankName: bankLookup.bankName,
+      accountNumber: bankLookup.accountNumber,
       category,
       narration: narration.trim(),
     };
@@ -169,91 +113,50 @@ export default function BeneficiaryModal({
         noValidate
         className="relative mt-6 space-y-4"
       >
+        <BankAccountVerifier
+          banks={bankLookup.bankOptions}
+          bankCode={bankLookup.bankCode}
+          bankName={bankLookup.bankName}
+          accountNumber={bankLookup.accountNumber}
+          resolvedName={bankLookup.resolvedName}
+          resolving={bankLookup.resolving}
+          lookupError={bankLookup.lookupError}
+          disabled={submitting}
+          idPrefix="beneficiary"
+          onSelectBank={(bank) => {
+            bankLookup.selectBank(bank);
+            if (error) setError("");
+          }}
+          onAccountNumberChange={(raw) => {
+            bankLookup.changeAccountNumber(raw);
+            if (error) setError("");
+          }}
+        />
+
         <div>
           <label
-            htmlFor="beneficiary-bank"
+            htmlFor="beneficiary-category"
             className="mb-1.5 block text-xs font-medium text-[#344054]"
           >
-            Bank Name <span className="text-[#33A7F5]">*</span>
+            Select Category
           </label>
           <select
-            id="beneficiary-bank"
+            id="beneficiary-category"
             disabled={submitting}
-            value={bankName}
-            onChange={(e) => handleBankChange(e.target.value)}
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
             className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
           >
-            <option value="">Select bank</option>
-            {banks.map((bank) => (
-              <option key={bank} value={bank}>
-                {bank}
+            {(initialBeneficiary?.category &&
+            !BENEFICIARY_CATEGORIES.includes(initialBeneficiary.category)
+              ? [initialBeneficiary.category, ...BENEFICIARY_CATEGORIES]
+              : BENEFICIARY_CATEGORIES
+            ).map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
               </option>
             ))}
           </select>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
-            <label
-              htmlFor="beneficiary-account-number"
-              className="mb-1.5 block text-xs font-medium text-[#344054]"
-            >
-              Account Number (10 Digits)
-            </label>
-            <input
-              id="beneficiary-account-number"
-              type="text"
-              inputMode="numeric"
-              maxLength={10}
-              disabled={submitting}
-              value={accountNumber}
-              onChange={(e) => handleAccountChange(e.target.value)}
-              placeholder="e.g 1234567898"
-              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
-            />
-            {resolving && (
-              <p className="mt-1.5 text-xs text-[#667085]">
-                Resolving account name...
-              </p>
-            )}
-            {!resolving && resolvedName && (
-              <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#16A34A]">
-                <span>{resolvedName}</span>
-                <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#16A34A] text-[9px] text-white">
-                  ✓
-                </span>
-              </p>
-            )}
-            {!resolving && lookupError && (
-              <p className="mt-1.5 text-xs text-red-600">{lookupError}</p>
-            )}
-          </div>
-
-          <div>
-            <label
-              htmlFor="beneficiary-category"
-              className="mb-1.5 block text-xs font-medium text-[#344054]"
-            >
-              Select Category
-            </label>
-            <select
-              id="beneficiary-category"
-              disabled={submitting}
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 cursor-pointer"
-            >
-              {(initialBeneficiary?.category &&
-              !BENEFICIARY_CATEGORIES.includes(initialBeneficiary.category)
-                ? [initialBeneficiary.category, ...BENEFICIARY_CATEGORIES]
-                : BENEFICIARY_CATEGORIES
-              ).map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
-          </div>
         </div>
 
         <div>
@@ -278,16 +181,16 @@ export default function BeneficiaryModal({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
               type="submit"
-              disabled={submitting || resolving}
-              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 disabled:opacity-60 cursor-pointer"
+              disabled={submitting || bankLookup.resolving || !bankLookup.isVerified}
+              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               {submitting ? "Saving..." : "Save"}
             </button>
             <button
               type="button"
-              disabled={submitting || resolving}
+              disabled={submitting || bankLookup.resolving || !bankLookup.isVerified}
               onClick={() => handleSubmit(true)}
-              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
+              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               {isEditing ? "Save & Edit Rule" : "Create Rule"}
             </button>

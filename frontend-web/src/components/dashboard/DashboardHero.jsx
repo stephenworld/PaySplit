@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
+import NotificationsPopover from "./NotificationsPopover";
 
 function getTimeGreeting() {
   const hour = new Date().getHours();
@@ -24,6 +25,8 @@ function formatCurrentDate({ compact = false } = {}) {
 export default function DashboardHero({
   user,
   notifications = [],
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
   onExport,
   onCreateWallet,
 }) {
@@ -60,29 +63,12 @@ export default function DashboardHero({
             </div>
           </Link>
 
-          <Link
-            to="/dashboard/onboarding"
-            aria-label="Notifications & setup"
-            className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5]"
-          >
-            <svg
-              className="h-5 w-5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.9}
-              aria-hidden="true"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
-              />
-            </svg>
-            {notifications.length > 0 && (
-              <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-[#33A7F5]" />
-            )}
-          </Link>
+          <NotificationsPopover
+            notifications={notifications}
+            onMarkRead={onMarkNotificationRead}
+            onMarkAllRead={onMarkAllNotificationsRead}
+            variant="dark"
+          />
         </div>
 
         {/* Desktop Left: Greeting & Date */}

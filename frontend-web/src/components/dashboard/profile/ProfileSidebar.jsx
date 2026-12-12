@@ -70,6 +70,7 @@ function CopyButton({ value, label }) {
  */
 export default function ProfileSidebar({
   user,
+  sharedPaystackAccount = {},
   wallets = [],
   uploadingPhoto = false,
   onPhotoUpload,
@@ -158,35 +159,124 @@ export default function ProfileSidebar({
       </section>
 
       <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
-        <h3 className="text-sm font-medium text-[#101828]">Account Details</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-medium text-[#101828]">Receiving Account</h3>
+          {sharedPaystackAccount?.dedicatedEnabled && user.dvaStatus && (
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                user.dvaStatus === "active"
+                  ? "border-[#ABEFC6] bg-[#ECFDF3] text-[#027A48]"
+                  : user.dvaStatus === "pending"
+                    ? "border-[#B2DDFF] bg-[#EFF8FF] text-[#0B5A91]"
+                    : user.dvaStatus === "failed"
+                      ? "border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]"
+                      : "border-[#EAECF0] bg-[#F9FAFB] text-[#475467]"
+              }`}
+            >
+              {user.dvaStatus === "active"
+                ? "Active"
+                : user.dvaStatus === "pending"
+                  ? "Pending"
+                  : user.dvaStatus === "failed"
+                    ? "Action Needed"
+                    : "Not Provisioned"}
+            </span>
+          )}
+        </div>
         <div className="mt-3 rounded-xl border border-[#F2F4F7] bg-[#F9FAFB]/70 p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-[#667085]">Account Number:</span>
-            {user.accountNumber && (
-              <CopyButton
-                value={user.accountNumber}
-                label="Copy Account Number"
-              />
-            )}
-          </div>
-          <p className="mt-1 text-2xl font-medium tracking-tight text-[#101828]">
-            {user.accountNumber || "Pending KYC"}
-          </p>
+          {user.accountNumber ? (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-[#667085]">Account Number:</span>
+                <CopyButton
+                  value={user.accountNumber}
+                  label="Copy Account Number"
+                />
+              </div>
+              <p className="mt-1 text-2xl font-medium tracking-tight text-[#101828]">
+                {user.accountNumber}
+              </p>
 
-          <dl className="mt-3.5 space-y-2.5 text-xs">
-            <div>
-              <dt className="text-[11px] text-[#667085]">Account Name:</dt>
-              <dd className="mt-0.5 font-medium text-[#101828]">
-                {user.firstName} {user.lastName}
-              </dd>
+              <dl className="mt-3.5 space-y-2.5 text-xs">
+                <div>
+                  <dt className="text-[11px] text-[#667085]">Account Name:</dt>
+                  <dd className="mt-0.5 font-medium text-[#101828]">
+                    {user.dvaAccountName ||
+                      (!sharedPaystackAccount?.dedicatedEnabled &&
+                        sharedPaystackAccount?.accountName) ||
+                      `${user.firstName} ${user.lastName}`}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-[#667085]">Bank Name:</dt>
+                  <dd className="mt-0.5 font-medium text-[#101828]">
+                    {user.bankName || sharedPaystackAccount?.bankName}
+                  </dd>
+                </div>
+              </dl>
+            </>
+          ) : sharedPaystackAccount?.dedicatedEnabled ? (
+            <div className="space-y-1.5 text-xs">
+              <p className="font-medium text-[#101828]">
+                {user.dvaStatus === "pending"
+                  ? "Dedicated Account Provisioning"
+                  : user.dvaStatus === "failed"
+                    ? "Account Assignment Failed"
+                    : "Dedicated Virtual Account"}
+              </p>
+              <p className="text-[#667085]">
+                {user.dvaStatus === "failed"
+                  ? user.dvaFailureReason || "Retry generating your receiving account from Dashboard Home."
+                  : user.kycStatus === "approved"
+                    ? "Generate or refresh your dedicated salary receiving account from Dashboard Home."
+                    : "Complete KYC verification to unlock your dedicated PaySplit account number."}
+              </p>
+              <Link
+                to="/dashboard"
+                className="mt-1 inline-block font-medium text-[#33A7F5] hover:underline"
+              >
+                Open Dashboard &rarr;
+              </Link>
             </div>
-            <div>
-              <dt className="text-[11px] text-[#667085]">Bank Name:</dt>
-              <dd className="mt-0.5 font-medium text-[#101828]">
-                {user.bankName}
-              </dd>
+          ) : sharedPaystackAccount?.hasDisplayAccount ? (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-[#667085]">Account Number:</span>
+                <CopyButton
+                  value={sharedPaystackAccount.accountNumber}
+                  label="Copy Account Number"
+                />
+              </div>
+              <p className="mt-1 text-2xl font-medium tracking-tight text-[#101828]">
+                {sharedPaystackAccount.accountNumber}
+              </p>
+
+              <dl className="mt-3.5 space-y-2.5 text-xs">
+                <div>
+                  <dt className="text-[11px] text-[#667085]">Account Name:</dt>
+                  <dd className="mt-0.5 font-medium text-[#101828]">
+                    {sharedPaystackAccount.accountName ||
+                      `${user.firstName} ${user.lastName}`}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-[#667085]">Bank Name:</dt>
+                  <dd className="mt-0.5 font-medium text-[#101828]">
+                    {sharedPaystackAccount.bankName}
+                  </dd>
+                </div>
+              </dl>
+            </>
+          ) : (
+            <div className="space-y-1.5 text-xs">
+              <p className="font-medium text-[#101828]">
+                Shared Paystack Checkout
+              </p>
+              <p className="text-[#667085]">
+                Fund your salary balance directly from Dashboard Home using Paystack Checkout.
+              </p>
             </div>
-          </dl>
+          )}
         </div>
       </section>
 
