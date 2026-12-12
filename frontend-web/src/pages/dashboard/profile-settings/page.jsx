@@ -259,6 +259,7 @@ export default function Profile() {
         <div className="lg:col-span-4">
           <ProfileSidebar
             user={profileUser}
+            sharedPaystackAccount={dashboardState.sharedPaystackAccount}
             wallets={dashboardState.wallets}
             uploadingPhoto={uploadingPhoto}
             onPhotoUpload={handlePhotoUpload}

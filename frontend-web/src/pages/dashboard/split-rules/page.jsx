@@ -4,6 +4,7 @@ import Modal from "../../../components/Modal";
 import SplitExecutionDrawer from "../../../components/admin/SplitExecutionDrawer";
 import { AuthAlert, AuthSubmitButton } from "../../../components/auth/AuthFormFields";
 import SplitAllocationSummary from "../../../components/dashboard/split-rules/SplitAllocationSummary";
+import SplitRuleDetailDrawer from "../../../components/dashboard/split-rules/SplitRuleDetailDrawer";
 import SplitRuleModal from "../../../components/dashboard/split-rules/SplitRuleModal";
 import { splitRulesService } from "../../../services/splitRulesService";
 import {
@@ -59,6 +60,7 @@ export default function SplitRules() {
   const [loadingExecutions, setLoadingExecutions] = useState(true);
   const [execRefreshKey, setExecRefreshKey] = useState(0);
   const [selectedExecution, setSelectedExecution] = useState(null);
+  const [selectedRuleDetail, setSelectedRuleDetail] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -338,7 +340,13 @@ export default function SplitRules() {
                       </td>
                       <td className="py-3.5 font-medium text-[#101828]">
                         <div className="flex items-center gap-2">
-                          <span>{rule.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRuleDetail(rule)}
+                            className="text-left font-medium text-[#101828] hover:text-[#33A7F5] hover:underline cursor-pointer"
+                          >
+                            {rule.name}
+                          </button>
                           {isDraft && (
                             <span className="rounded-full bg-[#EFF8FF] px-2 py-0.5 text-[10px] font-medium text-[#0B5A91]">
                               Draft
@@ -463,14 +471,18 @@ export default function SplitRules() {
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-semibold text-[#101828]">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRuleDetail(rule)}
+                      className="text-left cursor-pointer"
+                    >
+                      <p className="text-sm font-semibold text-[#101828] hover:text-[#33A7F5]">
                         {rule.name}
                       </p>
                       <p className="mt-0.5 text-xs text-[#667085]">
                         {rule.destination}
                       </p>
-                    </div>
+                    </button>
                     <span className="text-sm font-semibold text-[#101828]">
                       {formatNaira(monthlyAmount, { decimals: 0 })}
                     </span>
@@ -736,6 +748,17 @@ export default function SplitRules() {
       <SplitExecutionDrawer
         execution={selectedExecution}
         onClose={() => setSelectedExecution(null)}
+      />
+
+      <SplitRuleDetailDrawer
+        rule={selectedRuleDetail}
+        monthlySalary={salaryIncome.monthlySalary}
+        executions={executions}
+        kycApproved={isKycApproved}
+        onClose={() => setSelectedRuleDetail(null)}
+        onEdit={(rule) => openEditModal(rule)}
+        onToggle={handleToggleRule}
+        onOpenExecution={(ex) => setSelectedExecution(ex)}
       />
 
       {modalOpen && (

@@ -35,7 +35,7 @@ export default function Dashboard() {
           setAuthUser(summary.user);
         }
         if (banksRes?.banks) {
-          setBanks(banksRes.banks.map((b) => b.name));
+          setBanks(banksRes.banks);
         }
       } catch (err) {
         setLoadError(err?.message || "Unable to load dashboard data.");
@@ -65,7 +65,7 @@ export default function Dashboard() {
           setAuthUser(summary.user);
         }
         if (banksRes?.banks) {
-          setBanks(banksRes.banks.map((b) => b.name));
+          setBanks(banksRes.banks);
         }
       })
       .catch((err) => {
@@ -158,6 +158,9 @@ export default function Dashboard() {
       expectedPayday: salaryUpdates.expectedPayday,
       paymentMethodType: paymentMethod?.type,
       paymentProvider: paymentMethod?.provider,
+      paymentBankCode: paymentMethod?.bankCode,
+      paymentAccountNumber: paymentMethod?.accountNumber,
+      paymentAccountName: paymentMethod?.accountName,
       paymentLast4: paymentMethod?.last4,
     });
     setDashboardState(summary);
@@ -173,13 +176,36 @@ export default function Dashboard() {
     return summary;
   };
 
+  const markNotificationRead = async (notificationId) => {
+    await dashboardService.markNotificationRead(notificationId);
+    setDashboardState((prev) =>
+      prev
+        ? {
+            ...prev,
+            notifications: (prev.notifications ?? []).filter(
+              (n) => n.id !== notificationId,
+            ),
+          }
+        : prev,
+    );
+  };
+
+  const markAllNotificationsRead = async () => {
+    await dashboardService.markAllNotificationsRead();
+    setDashboardState((prev) =>
+      prev ? { ...prev, notifications: [] } : prev,
+    );
+  };
+
   const activeUser = dashboardState?.user ?? authUser;
 
   return (
     <div className="min-h-screen bg-[#F9FAFB] font-[Inter] text-[#101828]">
       <DashboardNavbar
         user={activeUser}
-        notificationCount={dashboardState?.notifications?.length ?? 0}
+        notifications={dashboardState?.notifications ?? []}
+        onMarkNotificationRead={markNotificationRead}
+        onMarkAllNotificationsRead={markAllNotificationsRead}
         onLogout={logout}
         onOpenSearch={() => {
           const searchInput =
@@ -237,6 +263,8 @@ export default function Dashboard() {
               deleteSplitRule,
               completePartitionSetup,
               recordSalaryDeposit,
+              markNotificationRead,
+              markAllNotificationsRead,
             }}
           />
         )}

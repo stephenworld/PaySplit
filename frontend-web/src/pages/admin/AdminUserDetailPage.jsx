@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useOutletContext, useParams } from "react-router";
+import Modal from "../../components/Modal";
+import { AuthAlert, AuthSubmitButton } from "../../components/auth/AuthFormFields";
 import PaySalaryModal from "../../components/admin/PaySalaryModal";
+import SalaryPaidConfirmationModal from "../../components/admin/SalaryPaidConfirmationModal";
 import SplitExecutionDrawer from "../../components/admin/SplitExecutionDrawer";
 import TransactionDetailsDrawer from "../../components/dashboard/transactions/TransactionDetailsDrawer";
 import { adminService } from "../../services/adminService";
-import { formatNaira } from "../dashboard/dashboardData";
+import { KYC_STATUS_META, formatNaira } from "../dashboard/dashboardData";
 
 const DETAIL_TABS = [
   { id: "transactions", label: "Transactions" },
@@ -23,6 +26,8 @@ const ACCENT_CARD = {
 
 export default function AdminUserDetailPage() {
   const { userId } = useParams();
+  const navigate = useNavigate();
+  const { setFlaggedCount } = useOutletContext() || {};
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -39,7 +44,13 @@ export default function AdminUserDetailPage() {
   const [selectedTxn, setSelectedTxn] = useState(null);
   const [selectedExecution, setSelectedExecution] = useState(null);
   const [payModalOpen, setPayModalOpen] = useState(false);
+  const [paidConfirmation, setPaidConfirmation] = useState(null);
   const [busyAction, setBusyAction] = useState(false);
+  const [kycActionModal, setKycActionModal] = useState(null); // null | "rejected" | "action_required" | "reverification_required"
+  const [rejectionReason, setRejectionReason] = useState("");
+  const [rejectError, setRejectError] = useState("");
+  const [docPreview, setDocPreview] = useState(null);
+  const [docLoadingId, setDocLoadingId] = useState(null);
 
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -76,6 +87,31 @@ export default function AdminUserDetailPage() {
     } finally {
       setBusyAction(false);
     }
+  };
+
+  const handleOpenDocPreview = async (doc) => {
+    setDocLoadingId(doc.id);
+    setError("");
+    try {
+      const blob = await adminService.fetchUserKycDocumentBlob(userId, doc.id);
+      const blobUrl = URL.createObjectURL(blob);
+      setDocPreview({
+        fileName: doc.fileName,
+        contentType: doc.contentType,
+        blobUrl,
+      });
+    } catch (err) {
+      setError(err?.message || "Unable to load KYC document.");
+    } finally {
+      setDocLoadingId(null);
+    }
+  };
+
+  const handleCloseDocPreview = () => {
+    if (docPreview?.blobUrl) {
+      URL.revokeObjectURL(docPreview.blobUrl);
+    }
+    setDocPreview(null);
   };
 
   const employee = detail?.employee;
@@ -139,6 +175,7 @@ export default function AdminUserDetailPage() {
   }
 
   const isSuspended = employee.accountStatus === "suspended";
+  const kycMeta = KYC_STATUS_META[employee.kycStatus] || KYC_STATUS_META.not_started;
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6 lg:px-10">
@@ -188,13 +225,9 @@ export default function AdminUserDetailPage() {
                 {employee.fullName}
               </h2>
               <span
-                className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                  employee.kycVerified
-                    ? "bg-[#ECFDF3] text-[#027A48]"
-                    : "bg-[#FFFAEB] text-[#B54708]"
-                }`}
+                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${kycMeta.tone}`}
               >
-                {employee.kycVerified ? "Verified" : "Unverified"}
+                {kycMeta.label}
               </span>
               {isSuspended && (
                 <span className="rounded-md bg-[#FEF3F2] px-2 py-0.5 text-[11px] font-medium text-[#B42318]">
@@ -211,18 +244,58 @@ export default function AdminUserDetailPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           {!employee.kycVerified && (
+            <>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() =>
+                  handleStatusUpdate(
+                    { kyc_status: "approved" },
+                    "KYC approved and dedicated salary account provisioned.",
+                  )
+                }
+                className="min-h-10 rounded-xl border border-[#027A48]/30 bg-[#ECFDF3] px-3.5 py-2 text-xs font-medium text-[#027A48] hover:bg-[#D1FADF] cursor-pointer"
+              >
+                Approve KYC
+              </button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => {
+                  setRejectionReason("");
+                  setRejectError("");
+                  setKycActionModal("action_required");
+                }}
+                className="min-h-10 rounded-xl border border-[#F79009]/30 bg-[#FFFAEB] px-3.5 py-2 text-xs font-medium text-[#B54708] hover:bg-[#FEF0C7] cursor-pointer"
+              >
+                Request Action
+              </button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => {
+                  setRejectionReason("");
+                  setRejectError("");
+                  setKycActionModal("rejected");
+                }}
+                className="min-h-10 rounded-xl border border-[#F04438]/30 bg-[#FEF3F2] px-3.5 py-2 text-xs font-medium text-[#B42318] hover:bg-[#FEE4E2] cursor-pointer"
+              >
+                Reject KYC
+              </button>
+            </>
+          )}
+          {employee.kycVerified && (
             <button
               type="button"
               disabled={busyAction}
-              onClick={() =>
-                handleStatusUpdate(
-                  { kyc_status: "approved" },
-                  "KYC approved and dedicated salary account provisioned.",
-                )
-              }
-              className="min-h-10 rounded-xl border border-[#027A48]/30 bg-[#ECFDF3] px-3.5 py-2 text-xs font-medium text-[#027A48] hover:bg-[#D1FADF] cursor-pointer"
+              onClick={() => {
+                setRejectionReason("");
+                setRejectError("");
+                setKycActionModal("reverification_required");
+              }}
+              className="min-h-10 rounded-xl border border-[#F04438]/30 bg-[#FEF3F2] px-3.5 py-2 text-xs font-medium text-[#B42318] hover:bg-[#FEE4E2] cursor-pointer"
             >
-              Approve KYC
+              Require Re-verification
             </button>
           )}
 
@@ -680,39 +753,107 @@ export default function AdminUserDetailPage() {
               <p className="text-[#667085]">
                 Government ID / BVN / NIN: <strong className="block text-[#101828]">{detail.profileVerification.maskedGovernmentId}</strong>
               </p>
+              {detail.profileVerification.legalName && (
+                <p className="text-[#667085]">
+                  Legal Name: <strong className="block text-[#101828]">{detail.profileVerification.legalName}</strong>
+                </p>
+              )}
+              {detail.profileVerification.dateOfBirth && (
+                <p className="text-[#667085]">
+                  Date of Birth: <strong className="block text-[#101828]">{detail.profileVerification.dateOfBirth}</strong>
+                </p>
+              )}
+              {detail.profileVerification.residentialAddress && (
+                <p className="text-[#667085]">
+                  Residential Address: <strong className="block text-[#101828]">{detail.profileVerification.residentialAddress}</strong>
+                </p>
+              )}
             </div>
           </div>
 
-          <div className="lg:col-span-8 rounded-2xl border border-[#EAECF0] bg-white p-5">
-            <h3 className="text-base font-medium text-[#101828]">
-              KYC Verification Checklist:
-            </h3>
-            <div className="mt-4 space-y-3">
-              {detail.profileVerification.kycChecklist.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EAECF0] p-4 text-xs"
-                >
-                  <div>
-                    <p className="text-sm font-medium text-[#101828]">{item.label}</p>
-                    <p className="mt-1 text-[#667085]">Submitted: {item.submittedDate}</p>
-                  </div>
-                  <div className="text-right">
-                    <span
-                      className={`inline-block rounded-md px-2.5 py-0.5 text-[11px] font-medium ${
-                        item.status === "Approved"
-                          ? "bg-[#ECFDF3] text-[#027A48]"
-                          : "bg-[#FFFAEB] text-[#B54708]"
-                      }`}
-                    >
-                      {item.status}
-                    </span>
-                    {item.verifiedBy && (
-                      <p className="mt-1 text-[11px] text-[#667085]">by: {item.verifiedBy}</p>
-                    )}
-                  </div>
+          <div className="lg:col-span-8 space-y-5 rounded-2xl border border-[#EAECF0] bg-white p-5">
+            <div>
+              <h3 className="text-base font-medium text-[#101828]">
+                KYC Verification Checklist:
+              </h3>
+              {detail.profileVerification.kycRejectionReason && (
+                <div className="mt-3 rounded-xl border border-[#FECDCA] bg-[#FEF3F2] px-4 py-3 text-xs text-[#B42318]">
+                  <strong>Rejection Reason:</strong>{" "}
+                  {detail.profileVerification.kycRejectionReason}
                 </div>
-              ))}
+              )}
+              <div className="mt-4 space-y-3">
+                {detail.profileVerification.kycChecklist.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EAECF0] p-4 text-xs"
+                  >
+                    <div>
+                      <p className="text-sm font-medium text-[#101828]">{item.label}</p>
+                      <p className="mt-1 text-[#667085]">Submitted: {item.submittedDate}</p>
+                      {item.rejectionReason && (
+                        <p className="mt-1 text-[#B42318]">Reason: {item.rejectionReason}</p>
+                      )}
+                    </div>
+                    <div className="text-right">
+                      <span
+                        className={`inline-block rounded-md px-2.5 py-0.5 text-[11px] font-medium ${
+                          item.status === "Approved"
+                            ? "bg-[#ECFDF3] text-[#027A48]"
+                            : item.status === "Rejected"
+                              ? "bg-[#FEF3F2] text-[#B42318]"
+                              : "bg-[#FFFAEB] text-[#B54708]"
+                        }`}
+                      >
+                        {item.status}
+                      </span>
+                      {item.verifiedBy && (
+                        <p className="mt-1 text-[11px] text-[#667085]">by: {item.verifiedBy}</p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <h4 className="text-sm font-medium text-[#101828]">
+                Submitted KYC Documents
+              </h4>
+              {(detail.profileVerification.kycDocuments ?? []).length === 0 ? (
+                <p className="mt-2 rounded-xl border border-dashed border-[#EAECF0] px-4 py-3 text-xs text-[#667085]">
+                  No uploaded identity documents for this user.
+                </p>
+              ) : (
+                <div className="mt-2.5 space-y-2.5">
+                  {detail.profileVerification.kycDocuments.map((doc) => (
+                    <div
+                      key={doc.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-4 py-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-[#101828]">{doc.fileName}</p>
+                        <p className="mt-0.5 text-[#667085]">
+                          {doc.method === "liveness_selfie"
+                            ? "Liveness Selfie"
+                            : doc.method === "license"
+                              ? "Driver's License"
+                              : "Passport"}{" "}
+                          &middot; {Math.max(1, Math.round(doc.fileSize / 1024))} KB &middot; {doc.uploadedAt}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={docLoadingId === doc.id}
+                        onClick={() => handleOpenDocPreview(doc)}
+                        className="rounded-lg border border-[#33A7F5]/60 bg-white px-3 py-1.5 font-medium text-[#33A7F5] transition hover:bg-[#EFF8FF] cursor-pointer"
+                      >
+                        {docLoadingId === doc.id ? "Loading..." : "View Document"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -733,8 +874,150 @@ export default function AdminUserDetailPage() {
           employee={employee}
           activeRules={(detail?.splitRules ?? []).filter((r) => r.status === "active")}
           onClose={() => setPayModalOpen(false)}
-          onExecuted={() => setRefreshKey((k) => k + 1)}
+          onExecuted={(execution) => {
+            setPayModalOpen(false);
+            setRefreshKey((k) => k + 1);
+            adminService
+              .getOverview()
+              .then((overviewRes) => {
+                if (typeof overviewRes?.kpis?.flaggedItems === "number") {
+                  setFlaggedCount?.(overviewRes.kpis.flaggedItems);
+                }
+              })
+              .catch(() => {});
+            if (execution) {
+              setPaidConfirmation({ execution, employee });
+            }
+          }}
         />
+      )}
+
+      <SalaryPaidConfirmationModal
+        isOpen={Boolean(paidConfirmation)}
+        paymentResult={paidConfirmation?.execution}
+        employee={paidConfirmation?.employee}
+        onClose={() => setPaidConfirmation(null)}
+        onViewTransaction={(execution) => {
+          setPaidConfirmation(null);
+          navigate(
+            `/admin/transactions?search=${encodeURIComponent(execution.payId || "")}`,
+          );
+        }}
+      />
+
+      {kycActionModal && (
+        <Modal
+          isOpen={Boolean(kycActionModal)}
+          onClose={() => setKycActionModal(null)}
+          ariaLabel="Update KYC status"
+          className="max-w-[440px] p-6 sm:p-7"
+        >
+          <h2 className="text-lg font-semibold text-[#101828]">
+            {kycActionModal === "rejected"
+              ? "Reject KYC Verification"
+              : kycActionModal === "reverification_required"
+                ? "Require KYC Re-verification"
+                : "Request KYC Action"}
+          </h2>
+          <p className="mt-1 text-xs sm:text-sm text-[#667085]">
+            Provide clear instructions so the user knows what to update and resubmit.
+          </p>
+          <AuthAlert variant="error" message={rejectError} />
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!rejectionReason.trim()) {
+                setRejectError("Please enter feedback or required action instructions.");
+                return;
+              }
+              const targetStatus = kycActionModal;
+              setRejectError("");
+              await handleStatusUpdate(
+                {
+                  kyc_status: targetStatus,
+                  rejection_reason: rejectionReason.trim(),
+                },
+                targetStatus === "rejected"
+                  ? "KYC rejected and user notified to resubmit."
+                  : "KYC status updated and user notified.",
+              );
+              setKycActionModal(null);
+            }}
+            noValidate
+            className="mt-4 space-y-4"
+          >
+            <div>
+              <label
+                htmlFor="admin-kyc-rejection-reason"
+                className="mb-1 block text-xs font-medium text-[#344054]"
+              >
+                {kycActionModal === "rejected" ? "Rejection Reason" : "Required Action / Note"}
+              </label>
+              <textarea
+                id="admin-kyc-rejection-reason"
+                rows={3}
+                disabled={busyAction}
+                value={rejectionReason}
+                onChange={(e) => {
+                  setRejectionReason(e.target.value);
+                  if (rejectError) setRejectError("");
+                }}
+                placeholder="e.g., Passport image is blurry or address proof needed"
+                className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              />
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => setKycActionModal(null)}
+                className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <AuthSubmitButton isLoading={busyAction} loadingText="Submitting...">
+                {kycActionModal === "rejected" ? "Confirm Rejection" : "Send Request"}
+              </AuthSubmitButton>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {docPreview && (
+        <Modal
+          isOpen={Boolean(docPreview)}
+          onClose={handleCloseDocPreview}
+          ariaLabel={`Document preview: ${docPreview.fileName}`}
+          className="max-w-[720px] p-5 sm:p-6"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="truncate text-base sm:text-lg font-semibold text-[#101828]">
+              {docPreview.fileName}
+            </h2>
+            <a
+              href={docPreview.blobUrl}
+              download={docPreview.fileName}
+              className="shrink-0 rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-medium text-[#344054] hover:bg-gray-50"
+            >
+              Download
+            </a>
+          </div>
+          <div className="mt-4 max-h-[70vh] overflow-auto rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-2">
+            {docPreview.contentType === "application/pdf" ? (
+              <iframe
+                src={docPreview.blobUrl}
+                title={docPreview.fileName}
+                className="h-[62vh] w-full rounded-lg bg-white"
+              />
+            ) : (
+              <img
+                src={docPreview.blobUrl}
+                alt={docPreview.fileName}
+                className="mx-auto max-h-[62vh] rounded-lg object-contain"
+              />
+            )}
+          </div>
+        </Modal>
       )}
     </div>
   );

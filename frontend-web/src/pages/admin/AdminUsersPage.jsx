@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router";
 import PaySalaryModal from "../../components/admin/PaySalaryModal";
+import SalaryPaidConfirmationModal from "../../components/admin/SalaryPaidConfirmationModal";
 import { adminService } from "../../services/adminService";
 import { formatNaira } from "../dashboard/dashboardData";
 
@@ -14,6 +15,7 @@ const STATUS_TABS = [
 export default function AdminUsersPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { setFlaggedCount } = useOutletContext() || {};
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState(
@@ -26,6 +28,8 @@ export default function AdminUsersPage() {
   const [error, setError] = useState("");
   const [payModalEmployee, setPayModalEmployee] = useState(null);
   const [payModalRules, setPayModalRules] = useState([]);
+  const [openingUserId, setOpeningUserId] = useState(null);
+  const [paidConfirmation, setPaidConfirmation] = useState(null);
 
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -55,7 +59,9 @@ export default function AdminUsersPage() {
   }, [search, statusFilter, page, refreshKey]);
 
   const openPaySalaryModal = async (employee) => {
-    if (!employee.eligibleForPayin) return;
+    if (!employee.eligibleForPayin || openingUserId !== null) return;
+    setOpeningUserId(employee.id);
+    setError("");
     try {
       const detail = await adminService.getUserDetail(employee.id);
       const activeRules = (detail?.splitRules ?? []).filter(
@@ -65,6 +71,24 @@ export default function AdminUsersPage() {
       setPayModalEmployee(employee);
     } catch (err) {
       setError(err?.message || "Could not load employee split rules.");
+    } finally {
+      setOpeningUserId(null);
+    }
+  };
+
+  const handleSalaryPaid = (execution, employee) => {
+    setPayModalEmployee(null);
+    setRefreshKey((k) => k + 1);
+    adminService
+      .getOverview()
+      .then((overviewRes) => {
+        if (typeof overviewRes?.kpis?.flaggedItems === "number") {
+          setFlaggedCount?.(overviewRes.kpis.flaggedItems);
+        }
+      })
+      .catch(() => {});
+    if (execution) {
+      setPaidConfirmation({ execution, employee });
     }
   };
 
@@ -224,10 +248,11 @@ export default function AdminUsersPage() {
                         {emp.eligibleForPayin ? (
                           <button
                             type="button"
+                            disabled={openingUserId === emp.id}
                             onClick={() => openPaySalaryModal(emp)}
-                            className="rounded-lg bg-[#33A7F5] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+                            className="rounded-lg bg-[#33A7F5] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
                           >
-                            Pay salary
+                            {openingUserId === emp.id ? "Loading..." : "Pay salary"}
                           </button>
                         ) : (
                           <span
@@ -297,11 +322,15 @@ export default function AdminUsersPage() {
                   </button>
                   <button
                     type="button"
-                    disabled={!emp.eligibleForPayin}
+                    disabled={!emp.eligibleForPayin || openingUserId === emp.id}
                     onClick={() => openPaySalaryModal(emp)}
                     className="min-h-11 rounded-xl bg-[#33A7F5] text-xs font-medium text-white disabled:bg-gray-200 disabled:text-gray-500"
                   >
-                    {emp.eligibleForPayin ? "Pay salary" : "Ineligible"}
+                    {!emp.eligibleForPayin
+                      ? "Ineligible"
+                      : openingUserId === emp.id
+                        ? "Loading..."
+                        : "Pay salary"}
                   </button>
                 </div>
               </div>
@@ -354,9 +383,22 @@ export default function AdminUsersPage() {
           employee={payModalEmployee}
           activeRules={payModalRules}
           onClose={() => setPayModalEmployee(null)}
-          onExecuted={() => setRefreshKey((k) => k + 1)}
+          onExecuted={handleSalaryPaid}
         />
       )}
+
+      <SalaryPaidConfirmationModal
+        isOpen={Boolean(paidConfirmation)}
+        paymentResult={paidConfirmation?.execution}
+        employee={paidConfirmation?.employee}
+        onClose={() => setPaidConfirmation(null)}
+        onViewTransaction={(execution) => {
+          setPaidConfirmation(null);
+          navigate(
+            `/admin/transactions?search=${encodeURIComponent(execution.payId || "")}`,
+          );
+        }}
+      />
     </div>
   );
 }

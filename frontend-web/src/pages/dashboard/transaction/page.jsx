@@ -6,6 +6,7 @@ import { formatNaira } from "../dashboardData";
 
 const TYPE_FILTERS = [
   { id: "all", label: "All" },
+  { id: "inflow", label: "Salary" },
   { id: "wallet", label: "Wallet" },
   { id: "beneficiary", label: "Beneficiary" },
 ];

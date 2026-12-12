@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import SplitExecutionDrawer from "../../components/admin/SplitExecutionDrawer";
 import TransactionDetailsDrawer from "../../components/dashboard/transactions/TransactionDetailsDrawer";
 import { adminService } from "../../services/adminService";
@@ -57,8 +57,9 @@ function downloadTransactionCsv(txn) {
 }
 
 export default function AdminTransactionsPage() {
+  const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState("transactions");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => searchParams.get("search") || "");
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [dateFrom, setDateFrom] = useState("");

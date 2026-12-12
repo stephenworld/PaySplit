@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import { Link, useOutletContext } from "react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useOutletContext, useSearchParams } from "react-router";
 import Modal from "../../../components/Modal";
 import { AuthAlert, AuthSubmitButton } from "../../../components/auth/AuthFormFields";
 import ConfigurePartitionsModal from "../../../components/dashboard/ConfigurePartitionsModal";
@@ -10,6 +10,7 @@ import {
 } from "../../../components/dashboard/DashboardCharts";
 import DashboardHero from "../../../components/dashboard/DashboardHero";
 import TransactionDetailsDrawer from "../../../components/dashboard/transactions/TransactionDetailsDrawer";
+import { paymentsService } from "../../../services/paymentsService";
 import { transactionsService } from "../../../services/transactionsService";
 import {
   computeSplitSummary,
@@ -30,29 +31,56 @@ export default function DashboardHome() {
     setSearchQuery,
     cashFlowPeriod,
     changeCashFlowPeriod,
+    refreshDashboard,
     addWallet,
     saveBeneficiary,
     saveSplitRule,
     completePartitionSetup,
     recordSalaryDeposit,
+    markNotificationRead,
+    markAllNotificationsRead,
   } = useOutletContext();
 
   const [hideBalance, setHideBalance] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [activityTab, setActivityTab] = useState("all");
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [partitionWizardOpen, setPartitionWizardOpen] = useState(false);
+  const effectivePartitionWizardOpen =
+    partitionWizardOpen || searchParams.get("setup") === "partitions";
+
+  const closePartitionWizard = () => {
+    setPartitionWizardOpen(false);
+    if (searchParams.has("setup")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("setup");
+      setSearchParams(next, { replace: true });
+    }
+  };
   const [accountDetailsOpen, setAccountDetailsOpen] = useState(false);
   const [depositModalOpen, setDepositModalOpen] = useState(false);
   const [depositAmount, setDepositAmount] = useState("");
   const [depositError, setDepositError] = useState("");
   const [depositBusy, setDepositBusy] = useState(false);
+  const [paystackModalOpen, setPaystackModalOpen] = useState(false);
+  const [paystackAmount, setPaystackAmount] = useState("");
+  const [paystackError, setPaystackError] = useState("");
+  const [paystackBusy, setPaystackBusy] = useState(false);
+  const [verifyingPayment, setVerifyingPayment] = useState(false);
+  const [paymentFeedbackError, setPaymentFeedbackError] = useState("");
+  const [copiedAccount, setCopiedAccount] = useState(false);
+  const [dvaBusy, setDvaBusy] = useState(false);
+  const [dvaError, setDvaError] = useState("");
   const [selectedTxn, setSelectedTxn] = useState(null);
   const [statusNotice, setStatusNotice] = useState("");
   const [activeMetricSlide, setActiveMetricSlide] = useState(0);
   const metricCarouselRef = useRef(null);
+  const verifiedRefInFlight = useRef("");
 
   const {
     user,
+    sharedPaystackAccount = {},
+    salaryAwaited = false,
     salaryIncome,
     salaryBalance,
     splitAllocation,
@@ -74,6 +102,17 @@ export default function DashboardHome() {
   const isKycApproved = Boolean(
     user?.kycStatus === "approved" || user?.onboardingCompleted,
   );
+  const isDedicatedMode = Boolean(sharedPaystackAccount?.dedicatedEnabled);
+  const hasPersonalDva = Boolean(user?.accountNumber && (user?.dvaStatus === "active" || isDedicatedMode));
+  const receivingAccountNumber = hasPersonalDva
+    ? user.accountNumber
+    : sharedPaystackAccount?.accountNumber || "";
+  const receivingBankName = hasPersonalDva
+    ? user.bankName
+    : sharedPaystackAccount?.bankName || "";
+  const receivingAccountName = hasPersonalDva
+    ? user.dvaAccountName || `${user.firstName || ""} ${user.lastName || ""}`.trim()
+    : sharedPaystackAccount?.accountName || "";
 
   const splitSummary = useMemo(
     () => computeSplitSummary(splitRules, salaryIncome.monthlySalary),
@@ -106,7 +145,122 @@ export default function DashboardHome() {
 
   const showNotice = (message) => {
     setStatusNotice(message);
-    window.setTimeout(() => setStatusNotice(""), 3500);
+    window.setTimeout(() => setStatusNotice(""), 5000);
+  };
+
+  useEffect(() => {
+    const callbackRef =
+      searchParams.get("reference") || searchParams.get("trxref") || "";
+    if (!callbackRef || verifiedRefInFlight.current === callbackRef) {
+      return undefined;
+    }
+
+    verifiedRefInFlight.current = callbackRef;
+    setVerifyingPayment(true);
+    setPaymentFeedbackError("");
+
+    let active = true;
+    paymentsService
+      .verifyPayment(callbackRef)
+      .then(async (res) => {
+        if (!active) return;
+        await refreshDashboard?.();
+        if (res?.status === "success") {
+          showNotice(
+            `Paystack deposit of ${formatNaira(res.amount, { decimals: 2 })} verified and applied to your balance.`,
+          );
+        } else {
+          setPaymentFeedbackError(
+            res?.message ||
+              `Paystack payment ${callbackRef} has status "${res?.status || "pending"}".`,
+          );
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setPaymentFeedbackError(
+          err?.message || "Unable to verify your Paystack payment.",
+        );
+      })
+      .finally(() => {
+        if (active) {
+          setVerifyingPayment(false);
+        }
+        const next = new URLSearchParams(searchParams);
+        next.delete("reference");
+        next.delete("trxref");
+        setSearchParams(next, { replace: true });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [searchParams, setSearchParams, refreshDashboard]);
+
+  const openPaystackModal = () => {
+    setPaystackAmount(
+      salaryIncome.monthlySalary > 0 ? String(salaryIncome.monthlySalary) : "",
+    );
+    setPaystackError("");
+    setPaystackModalOpen(true);
+  };
+
+  const handlePaystackCheckoutSubmit = async (e) => {
+    e.preventDefault();
+    const numeric = Number(paystackAmount);
+    if (Number.isNaN(numeric) || numeric <= 0) {
+      setPaystackError("Enter a deposit amount greater than zero.");
+      return;
+    }
+
+    setPaystackBusy(true);
+    setPaystackError("");
+    try {
+      const res = await paymentsService.initializePayment({
+        amount: numeric,
+        callbackUrl: `${window.location.origin}/dashboard`,
+      });
+      if (!res?.authorizationUrl) {
+        throw new Error("Paystack did not return a checkout URL.");
+      }
+      window.location.assign(res.authorizationUrl);
+    } catch (err) {
+      setPaystackError(
+        err?.message || "Unable to initialize Paystack checkout.",
+      );
+      setPaystackBusy(false);
+    }
+  };
+
+  const handleCopySharedAccount = async () => {
+    const targetNumber = receivingAccountNumber;
+    if (!targetNumber) return;
+    try {
+      await navigator.clipboard.writeText(targetNumber);
+      setCopiedAccount(true);
+      window.setTimeout(() => setCopiedAccount(false), 2000);
+    } catch {
+      setCopiedAccount(false);
+    }
+  };
+
+  const handleProvisionDva = async () => {
+    setDvaBusy(true);
+    setDvaError("");
+    try {
+      const res = await paymentsService.provisionDva();
+      await refreshDashboard();
+      if (res?.dva?.dvaStatus === "active") {
+        showNotice("Dedicated PaySplit receiving account is active.");
+      } else if (res?.dva?.dvaStatus === "pending") {
+        showNotice("Dedicated receiving account provisioning started. Refresh shortly.");
+      }
+    } catch (err) {
+      setDvaError(err?.message || "Unable to generate dedicated receiving account.");
+      await refreshDashboard();
+    } finally {
+      setDvaBusy(false);
+    }
   };
 
   const handleExport = async () => {
@@ -150,11 +304,32 @@ export default function DashboardHome() {
       <DashboardHero
         user={user}
         notifications={notifications}
+        onMarkNotificationRead={markNotificationRead}
+        onMarkAllNotificationsRead={markAllNotificationsRead}
         onExport={handleExport}
         onCreateWallet={() => setWalletModalOpen(true)}
       />
 
       <div className="mx-auto max-w-[1440px] space-y-6 px-4 pt-6 sm:px-6 lg:px-10">
+        {verifyingPayment && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-xl border border-[#D1E9FF] bg-[#EFF8FF] px-4 py-2.5 text-xs sm:text-sm text-[#0B5A91]"
+          >
+            <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#33A7F5] border-t-transparent" />
+            <span>Confirming Paystack payment and running your split rules...</span>
+          </div>
+        )}
+
+        {paymentFeedbackError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs sm:text-sm text-red-700"
+          >
+            {paymentFeedbackError}
+          </div>
+        )}
+
         {statusNotice && (
           <div
             role="status"
@@ -199,12 +374,25 @@ export default function DashboardHome() {
                       <span className="text-[#33A7F5]">Complete</span>{" "}
                       {user.onboardingCompleted
                         ? "Salary Partition Setup"
-                        : "Onboarding"}
+                        : user.kycStatus === "pending_review"
+                          ? "Verification Pending"
+                          : user.kycStatus === "rejected" ||
+                              user.kycStatus === "action_required" ||
+                              user.kycStatus === "reverification_required"
+                            ? "KYC Action Required"
+                            : "Onboarding"}
                     </h2>
                     <p className="mt-0.5 text-xs leading-snug text-[#667085]">
                       {user.onboardingCompleted
                         ? "Configure income, payment method, wallets, and rules"
-                        : "Verify your account to unlock splitting and get a dedicated account number"}
+                        : user.kycStatus === "pending_review"
+                          ? "Your document is under review. Splitting stays locked until approved."
+                          : user.kycStatus === "rejected" ||
+                              user.kycStatus === "action_required" ||
+                              user.kycStatus === "reverification_required"
+                            ? user.kycRejectionReason ||
+                              "Verification needs attention. Review feedback and resubmit."
+                            : "Verify your account to unlock automated salary splitting"}
                     </p>
                   </div>
                 </div>
@@ -246,12 +434,26 @@ export default function DashboardHome() {
                     <span className="text-[#33A7F5]">Complete</span>{" "}
                     {user.onboardingCompleted
                       ? "Salary Partition Setup"
-                      : "Onboarding"}
+                      : user.kycStatus === "pending_review"
+                        ? "Verification Pending Review"
+                        : user.kycStatus === "rejected"
+                          ? "KYC Rejected — Resubmit"
+                          : user.kycStatus === "action_required" ||
+                              user.kycStatus === "reverification_required"
+                            ? "KYC Action Required"
+                            : "Onboarding"}
                   </h2>
                   <p className="mt-0.5 text-xs sm:text-sm text-[#667085]">
                     {user.onboardingCompleted
                       ? "Configure your income source, payment method, wallets, and split rules in 5 quick steps."
-                      : "Verify your account to unlock splitting and get a dedicated account number"}
+                      : user.kycStatus === "pending_review"
+                        ? "Your submitted identity document is under compliance review."
+                        : user.kycStatus === "rejected" ||
+                            user.kycStatus === "action_required" ||
+                            user.kycStatus === "reverification_required"
+                          ? user.kycRejectionReason ||
+                            "Your identity verification requires updated information."
+                          : "Verify your account to unlock automated salary splitting"}
                   </p>
                 </div>
               </div>
@@ -270,7 +472,15 @@ export default function DashboardHome() {
                     to="/dashboard/onboarding"
                     className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#33A7F5] px-5 py-2.5 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5]"
                   >
-                    <span>Complete Onboarding</span>
+                    <span>
+                      {user.kycStatus === "pending_review"
+                        ? "View KYC Status"
+                        : user.kycStatus === "rejected" ||
+                            user.kycStatus === "action_required" ||
+                            user.kycStatus === "reverification_required"
+                          ? "Resubmit KYC"
+                          : "Complete Onboarding"}
+                    </span>
                     <span aria-hidden="true">&rarr;</span>
                   </Link>
                 )}
@@ -299,23 +509,10 @@ export default function DashboardHome() {
                 </p>
                 <button
                   type="button"
-                  disabled={!isKycApproved}
-                  title={
-                    isKycApproved
-                      ? "Record salary deposit"
-                      : "Complete KYC to unlock salary deposits"
-                  }
-                  onClick={() => {
-                    setDepositAmount(
-                      salaryIncome.monthlySalary > 0
-                        ? String(salaryIncome.monthlySalary)
-                        : "",
-                    );
-                    setDepositModalOpen(true);
-                  }}
-                  className="inline-flex min-h-8 items-center text-xs font-medium text-[#33A7F5] disabled:text-[#98A2B3] disabled:cursor-not-allowed cursor-pointer"
+                  onClick={openPaystackModal}
+                  className="inline-flex min-h-8 items-center text-xs font-medium text-[#33A7F5] cursor-pointer"
                 >
-                  {isKycApproved ? "+ Deposit" : "KYC Required"}
+                  + Fund Account
                 </button>
               </div>
               <div className="mt-2 flex items-center gap-2.5">
@@ -350,21 +547,30 @@ export default function DashboardHome() {
               </div>
               <div className="mt-3 flex items-center justify-between gap-2 text-xs">
                 <span className="truncate text-[#667085]">
-                  {linkedPaymentMethod?.label ||
-                    `${user.maskedAccountNumber} ${user.firstName} ${user.lastName}`}
+                  {hasPersonalDva
+                    ? `${receivingBankName} (${receivingAccountNumber})`
+                    : isDedicatedMode
+                      ? user?.dvaStatus === "pending"
+                        ? "Virtual account provisioning..."
+                        : user?.dvaStatus === "failed"
+                          ? "Virtual account setup failed"
+                          : isKycApproved
+                            ? "Generate receiving account"
+                            : "Complete KYC for virtual account"
+                      : linkedPaymentMethod?.label ||
+                        (sharedPaystackAccount?.hasDisplayAccount
+                          ? `${sharedPaystackAccount.bankName} (${sharedPaystackAccount.accountNumber})`
+                          : "Paystack Shared Checkout")}
                 </span>
                 <button
                   type="button"
-                  onClick={() =>
-                    linkedPaymentMethod?.label
-                      ? setPartitionWizardOpen(true)
-                      : setAccountDetailsOpen(true)
-                  }
+                  onClick={() => {
+                    setDvaError("");
+                    setAccountDetailsOpen(true);
+                  }}
                   className="shrink-0 font-medium text-[#33A7F5] underline underline-offset-2 cursor-pointer"
                 >
-                  {linkedPaymentMethod?.label
-                    ? "Configure"
-                    : "View Account Details"}
+                  Receiving Account
                 </button>
               </div>
             </div>
@@ -434,15 +640,19 @@ export default function DashboardHome() {
                 {nextSplitRun || "-"}
               </p>
               <div className="mt-3 flex items-center justify-between text-xs">
-                <span className="text-[#667085]">Fund Status:</span>
+                <span className="text-[#667085]">
+                  {salaryAwaited ? "Salary Status:" : "Fund Status:"}
+                </span>
                 <span
                   className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                    fundStatus === "Ready"
-                      ? "bg-[#ECFDF3] text-[#027A48]"
-                      : "bg-[#FEF3F2] text-[#B42318]"
+                    salaryAwaited
+                      ? "bg-[#FFFAEB] text-[#B54708]"
+                      : fundStatus === "Ready"
+                        ? "bg-[#ECFDF3] text-[#027A48]"
+                        : "bg-[#FEF3F2] text-[#B42318]"
                   }`}
                 >
-                  {fundStatus}
+                  {salaryAwaited ? "Awaited" : fundStatus}
                 </span>
               </div>
             </Link>
@@ -487,23 +697,10 @@ export default function DashboardHome() {
               </p>
               <button
                 type="button"
-                disabled={!isKycApproved}
-                title={
-                  isKycApproved
-                    ? "Record salary deposit"
-                    : "Complete KYC verification to unlock deposits"
-                }
-                onClick={() => {
-                  setDepositAmount(
-                    salaryIncome.monthlySalary > 0
-                      ? String(salaryIncome.monthlySalary)
-                      : "",
-                  );
-                  setDepositModalOpen(true);
-                }}
-                className="text-xs font-medium text-[#33A7F5] hover:underline disabled:text-[#98A2B3] disabled:no-underline disabled:cursor-not-allowed cursor-pointer"
+                onClick={openPaystackModal}
+                className="text-xs font-medium text-[#33A7F5] hover:underline cursor-pointer"
               >
-                {isKycApproved ? "+ Record Deposit" : "KYC Required"}
+                + Fund / Test Deposit
               </button>
             </div>
             <div className="flex items-center gap-2.5">
@@ -545,7 +742,49 @@ export default function DashboardHome() {
                   Run Split Now &rarr;
                 </Link>
               )}
-              {linkedPaymentMethod?.label ? (
+              {hasPersonalDva ? (
+                <>
+                  <span className="text-[#667085]">
+                    {receivingBankName} &bull; {receivingAccountNumber}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDvaError("");
+                      setAccountDetailsOpen(true);
+                    }}
+                    className="font-medium text-[#33A7F5] hover:underline cursor-pointer"
+                  >
+                    View Account Details
+                  </button>
+                </>
+              ) : isDedicatedMode ? (
+                <>
+                  <span className="text-[#667085]">
+                    {user?.dvaStatus === "pending"
+                      ? "Dedicated account provisioning..."
+                      : user?.dvaStatus === "failed"
+                        ? "Dedicated account setup failed"
+                        : isKycApproved
+                          ? "Ready to generate dedicated NUBAN"
+                          : "Complete KYC to unlock virtual account"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDvaError("");
+                      setAccountDetailsOpen(true);
+                    }}
+                    className="font-medium text-[#33A7F5] hover:underline cursor-pointer"
+                  >
+                    {user?.dvaStatus === "failed"
+                      ? "Retry Setup"
+                      : isKycApproved
+                        ? "Generate Account"
+                        : "Account Status"}
+                  </button>
+                </>
+              ) : linkedPaymentMethod?.label ? (
                 <>
                   <span className="text-[#667085]">
                     {linkedPaymentMethod.label}
@@ -557,15 +796,30 @@ export default function DashboardHome() {
                   >
                     Configure
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDvaError("");
+                      setAccountDetailsOpen(true);
+                    }}
+                    className="font-medium text-[#344054] hover:underline cursor-pointer"
+                  >
+                    Receiving Account
+                  </button>
                 </>
               ) : (
                 <>
                   <span className="text-[#667085]">
-                    {user.maskedAccountNumber} {user.firstName} {user.lastName}
+                    {sharedPaystackAccount?.hasDisplayAccount
+                      ? `${sharedPaystackAccount.bankName} • ${sharedPaystackAccount.accountNumber}`
+                      : "Paystack Shared Checkout"}
                   </span>
                   <button
                     type="button"
-                    onClick={() => setAccountDetailsOpen(true)}
+                    onClick={() => {
+                      setDvaError("");
+                      setAccountDetailsOpen(true);
+                    }}
                     className="font-medium text-[#33A7F5] hover:underline cursor-pointer"
                   >
                     View Account Details
@@ -648,15 +902,19 @@ export default function DashboardHome() {
                 {nextSplitRun || "-"}
               </p>
               <div className="mt-2.5 flex items-center justify-between text-xs">
-                <span className="text-[#667085]">Fund Status:</span>
+                <span className="text-[#667085]">
+                  {salaryAwaited ? "Salary Status:" : "Fund Status:"}
+                </span>
                 <span
                   className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                    fundStatus === "Ready"
-                      ? "bg-[#ECFDF3] text-[#027A48]"
-                      : "bg-[#FEF3F2] text-[#B42318]"
+                    salaryAwaited
+                      ? "bg-[#FFFAEB] text-[#B54708]"
+                      : fundStatus === "Ready"
+                        ? "bg-[#ECFDF3] text-[#027A48]"
+                        : "bg-[#FEF3F2] text-[#B42318]"
                   }`}
                 >
-                  {fundStatus}
+                  {salaryAwaited ? "Still Awaited" : fundStatus}
                 </span>
               </div>
             </Link>
@@ -931,15 +1189,15 @@ export default function DashboardHome() {
       />
 
       {/* 5-Step Configure Salary Partitions Wizard */}
-      {partitionWizardOpen && (
+      {effectivePartitionWizardOpen && (
         <ConfigurePartitionsModal
-          isOpen={partitionWizardOpen}
+          isOpen={effectivePartitionWizardOpen}
           banks={banks}
           initialSalaryIncome={salaryIncome}
           existingWallets={wallets}
           existingBeneficiaries={beneficiaries}
           existingRules={splitRules}
-          onClose={() => setPartitionWizardOpen(false)}
+          onClose={closePartitionWizard}
           onCreateWallet={addWallet}
           onSaveBeneficiary={saveBeneficiary}
           onSaveRule={saveSplitRule}
@@ -1003,53 +1261,240 @@ export default function DashboardHome() {
         </form>
       </Modal>
 
+      {/* Fund / Test Salary Deposit via Paystack Checkout Modal */}
+      <Modal
+        isOpen={paystackModalOpen}
+        onClose={() => {
+          if (!paystackBusy) setPaystackModalOpen(false);
+        }}
+        ariaLabel="Fund / Test Salary Deposit"
+        className="max-w-[440px] p-6 sm:p-7"
+      >
+        <h2 className="text-lg font-semibold text-[#101828]">
+          Fund / Test Salary Deposit
+        </h2>
+        <p className="mt-1 text-xs sm:text-sm text-[#667085]">
+          Pay via Paystack&apos;s shared test checkout. Your payment is tagged
+          to your PaySplit account and triggers active split rules once confirmed.
+        </p>
+
+        {sharedPaystackAccount?.hasDisplayAccount && (
+          <div className="mt-4 rounded-xl border border-[#D1E9FF] bg-[#EFF8FF]/70 p-3.5 text-xs space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-[#0B5A91]">
+                Shared Paystack Test Account
+              </span>
+              <button
+                type="button"
+                onClick={handleCopySharedAccount}
+                className="font-medium text-[#33A7F5] hover:underline cursor-pointer"
+              >
+                {copiedAccount ? "Copied!" : "Copy Number"}
+              </button>
+            </div>
+            <p className="text-[#101828] font-semibold">
+              {sharedPaystackAccount.accountNumber} &middot;{" "}
+              {sharedPaystackAccount.bankName}
+            </p>
+            {sharedPaystackAccount.accountName && (
+              <p className="text-[#475467]">
+                Account Name: {sharedPaystackAccount.accountName}
+              </p>
+            )}
+          </div>
+        )}
+
+        <AuthAlert variant="error" message={paystackError} />
+
+        <form onSubmit={handlePaystackCheckoutSubmit} noValidate className="mt-5 space-y-4">
+          <div>
+            <label
+              htmlFor="paystack-deposit-amount"
+              className="mb-1.5 block text-xs font-medium text-[#344054]"
+            >
+              Deposit Amount (₦)
+            </label>
+            <input
+              id="paystack-deposit-amount"
+              type="number"
+              min="1"
+              disabled={paystackBusy}
+              value={paystackAmount}
+              onChange={(e) => {
+                setPaystackAmount(e.target.value);
+                if (paystackError) setPaystackError("");
+              }}
+              placeholder="e.g 250000"
+              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+            />
+          </div>
+
+          <div className="flex flex-col-reverse sm:flex-row gap-3">
+            <button
+              type="button"
+              disabled={paystackBusy}
+              onClick={() => setPaystackModalOpen(false)}
+              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <AuthSubmitButton isLoading={paystackBusy} loadingText="Redirecting...">
+              Pay with Paystack
+            </AuthSubmitButton>
+          </div>
+        </form>
+
+        {isKycApproved && (
+          <div className="mt-4 border-t border-[#EAECF0] pt-3 text-center">
+            <button
+              type="button"
+              onClick={() => {
+                setPaystackModalOpen(false);
+                setDepositAmount(
+                  salaryIncome.monthlySalary > 0
+                    ? String(salaryIncome.monthlySalary)
+                    : "",
+                );
+                setDepositError("");
+                setDepositModalOpen(true);
+              }}
+              className="text-xs font-medium text-[#667085] hover:text-[#101828] hover:underline cursor-pointer"
+            >
+              Or record a direct manual salary deposit
+            </button>
+          </div>
+        )}
+      </Modal>
+
       {/* Account Details Modal */}
       <Modal
         isOpen={accountDetailsOpen}
         onClose={() => setAccountDetailsOpen(false)}
         ariaLabel="Salary account details"
-        className="max-w-[420px] p-6 sm:p-7"
+        className="max-w-[440px] p-6 sm:p-7"
       >
         <h2 className="text-lg font-semibold text-[#101828]">
-          Salary Account Details
+          PaySplit Receiving Account
         </h2>
         <p className="mt-1 text-xs sm:text-sm text-[#667085]">
-          {user.onboardingCompleted
-            ? "Use these details to route your salary deposits into PaySplit."
-            : "Complete KYC verification to activate your dedicated deposit number."}
+          {hasPersonalDva
+            ? "Share these dedicated bank details with your employer. Transfers automatically trigger your active split rules."
+            : isDedicatedMode
+              ? "Your dedicated Paystack Virtual Account receives salary deposits directly."
+              : sharedPaystackAccount?.hasDisplayAccount
+                ? "Use the shared Paystack receiving account or Paystack Checkout to fund your salary balance."
+                : "Fund your PaySplit salary balance via Paystack Checkout. Payments are automatically tagged to your account."}
         </p>
 
-        <dl className="mt-5 space-y-3 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-4 text-xs sm:text-sm">
-          <div className="flex justify-between gap-4">
-            <dt className="text-[#667085]">Account Name</dt>
-            <dd className="font-medium text-[#101828]">
-              {user.firstName} {user.lastName}
-            </dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-[#667085]">Account Number</dt>
-            <dd className="font-medium text-[#101828]">
-              {user.onboardingCompleted
-                ? user.accountNumber
-                : user.maskedAccountNumber}
-            </dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-[#667085]">Partner Bank</dt>
-            <dd className="font-medium text-[#101828]">{user.bankName}</dd>
-          </div>
-        </dl>
+        <AuthAlert variant="error" message={dvaError} />
 
-        <div className="mt-5 flex gap-3">
-          {!user.onboardingCompleted && (
-            <Link
-              to="/dashboard/onboarding"
-              onClick={() => setAccountDetailsOpen(false)}
-              className="flex-1 rounded-xl bg-[#33A7F5] py-2.5 text-center text-sm font-medium text-white transition hover:bg-[#2696e3]"
+        {hasPersonalDva || (!isDedicatedMode && sharedPaystackAccount?.hasDisplayAccount) ? (
+          <dl className="mt-5 space-y-3 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-4 text-xs sm:text-sm">
+            {receivingAccountName && (
+              <div className="flex justify-between gap-4">
+                <dt className="text-[#667085]">Account Name</dt>
+                <dd className="font-medium text-[#101828] text-right">
+                  {receivingAccountName}
+                </dd>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-[#667085]">Account Number</dt>
+              <dd className="flex items-center gap-2 font-semibold text-[#101828]">
+                <span>{receivingAccountNumber}</span>
+                <button
+                  type="button"
+                  onClick={handleCopySharedAccount}
+                  className="text-xs font-medium text-[#33A7F5] hover:underline cursor-pointer"
+                >
+                  {copiedAccount ? "Copied" : "Copy"}
+                </button>
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-[#667085]">Bank Name</dt>
+              <dd className="font-medium text-[#101828]">
+                {receivingBankName}
+              </dd>
+            </div>
+          </dl>
+        ) : isDedicatedMode ? (
+          <div className="mt-5 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-4 text-xs sm:text-sm text-[#475467] space-y-2">
+            {!isKycApproved ? (
+              <>
+                <p className="font-medium text-[#101828]">KYC Verification Required</p>
+                <p>
+                  Complete identity verification to unlock your dedicated PaySplit salary receiving account.
+                </p>
+                <Link
+                  to="/dashboard/onboarding"
+                  onClick={() => setAccountDetailsOpen(false)}
+                  className="inline-block font-medium text-[#33A7F5] hover:underline"
+                >
+                  Continue Onboarding &rarr;
+                </Link>
+              </>
+            ) : user?.dvaStatus === "pending" ? (
+              <>
+                <p className="font-medium text-[#0B5A91]">Account Provisioning Pending</p>
+                <p>
+                  Paystack is finalizing your dedicated virtual NUBAN. Refresh shortly to check assignment.
+                </p>
+              </>
+            ) : user?.dvaStatus === "failed" ? (
+              <>
+                <p className="font-medium text-[#B42318]">Account Assignment Failed</p>
+                <p>{user?.dvaFailureReason || "Unable to provision your virtual account."}</p>
+              </>
+            ) : (
+              <>
+                <p className="font-medium text-[#101828]">Ready to Generate Account</p>
+                <p>
+                  Click below to generate your dedicated PaySplit receiving account number via Paystack.
+                </p>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="mt-5 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-4 text-xs sm:text-sm text-[#475467]">
+            <p className="font-medium text-[#101828]">
+              Paystack Shared Checkout Active
+            </p>
+            <p className="mt-1">
+              Click <strong>Fund / Test Salary Deposit</strong> below to launch
+              Paystack Checkout and credit{" "}
+              <span className="font-medium text-[#101828]">{user.email}</span>.
+            </p>
+          </div>
+        )}
+
+        <div className="mt-5 flex flex-col sm:flex-row gap-3">
+          {isDedicatedMode && isKycApproved && !hasPersonalDva && (
+            <button
+              type="button"
+              disabled={dvaBusy}
+              onClick={handleProvisionDva}
+              className="flex-1 rounded-xl bg-[#33A7F5] py-2.5 text-center text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
             >
-              Complete KYC
-            </Link>
+              {dvaBusy
+                ? "Provisioning..."
+                : user?.dvaStatus === "failed"
+                  ? "Retry Account Setup"
+                  : user?.dvaStatus === "pending"
+                    ? "Check / Provision"
+                    : "Generate Receiving Account"}
+            </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              setAccountDetailsOpen(false);
+              openPaystackModal();
+            }}
+            className="flex-1 rounded-xl bg-[#33A7F5] py-2.5 text-center text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+          >
+            Fund / Test Deposit
+          </button>
           <button
             type="button"
             onClick={() => setAccountDetailsOpen(false)}
