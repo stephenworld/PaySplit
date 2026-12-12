@@ -1,4 +1,4 @@
-import { apiRequest } from "../lib/apiClient";
+import { apiFetchBlob, apiRequest } from "../lib/apiClient";
 
 export const onboardingService = {
   saveProfileBasics: ({ country, dialCode, phone }) =>
@@ -7,24 +7,45 @@ export const onboardingService = {
       body: { country, dial_code: dialCode, phone },
     }),
 
-  initiateIdentity: ({
-    region,
+  saveProgress: ({ step }) =>
+    apiRequest("/api/onboarding/progress", {
+      method: "PATCH",
+      body: { step },
+    }),
+
+  initiateIdentity: ({ region, method, idNumber }) =>
+    apiRequest("/api/onboarding/identity/initiate", {
+      method: "POST",
+      body: { region, method, id_number: idNumber },
+    }),
+
+  uploadDocument: ({
     method,
-    idNumber,
     legalName,
     dateOfBirth,
     residentialAddress,
-  }) =>
-    apiRequest("/api/onboarding/identity/initiate", {
+    file,
+  }) => {
+    const formData = new FormData();
+    formData.append("method", method);
+    formData.append("legal_name", legalName);
+    formData.append("date_of_birth", dateOfBirth);
+    formData.append("residential_address", residentialAddress);
+    formData.append("file", file);
+    return apiRequest("/api/onboarding/identity/document", {
       method: "POST",
-      body: {
-        region,
-        method,
-        id_number: idNumber,
-        ...(legalName ? { legal_name: legalName } : {}),
-        ...(dateOfBirth ? { date_of_birth: dateOfBirth } : {}),
-        ...(residentialAddress ? { residential_address: residentialAddress } : {}),
-      },
+      body: formData,
+    });
+  },
+
+  getDocument: () => apiRequest("/api/onboarding/kyc-document"),
+
+  fetchDocumentBlob: (docId) =>
+    apiFetchBlob(`/api/onboarding/kyc-document/${docId}/file`),
+
+  resubmit: () =>
+    apiRequest("/api/onboarding/resubmit", {
+      method: "POST",
     }),
 
   verifyIdentityOtp: ({ code }) =>

@@ -11,6 +11,9 @@ export const dashboardService = {
     expectedPayday,
     paymentMethodType,
     paymentProvider,
+    paymentBankCode,
+    paymentAccountNumber,
+    paymentAccountName,
     paymentLast4,
   }) =>
     apiRequest("/api/dashboard/partitions/setup", {
@@ -22,6 +25,9 @@ export const dashboardService = {
         expected_payday: expectedPayday,
         payment_method_type: paymentMethodType || null,
         payment_provider: paymentProvider || null,
+        payment_bank_code: paymentBankCode || null,
+        payment_account_number: paymentAccountNumber || null,
+        payment_account_name: paymentAccountName || null,
         payment_last4: paymentLast4 || null,
       },
     }),
@@ -36,5 +42,15 @@ export const dashboardService = {
         amount: Number(amount),
         ...(source ? { source } : {}),
       },
+    }),
+
+  markNotificationRead: (notificationId) =>
+    apiRequest(`/api/dashboard/notifications/${notificationId}/read`, {
+      method: "PATCH",
+    }),
+
+  markAllNotificationsRead: () =>
+    apiRequest("/api/dashboard/notifications/read-all", {
+      method: "PATCH",
     }),
 };

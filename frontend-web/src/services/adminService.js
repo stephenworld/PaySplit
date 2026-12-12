@@ -1,4 +1,4 @@
-import { apiRequest, createIdempotencyKey } from "../lib/apiClient";
+import { apiFetchBlob, apiRequest, createIdempotencyKey } from "../lib/apiClient";
 
 export const adminService = {
   login: ({ email, password, remember = false }) =>
@@ -16,6 +16,9 @@ export const adminService = {
     }),
 
   getUserDetail: (userId) => apiRequest(`/api/admin/users/${userId}`),
+
+  fetchUserKycDocumentBlob: (userId, docId) =>
+    apiFetchBlob(`/api/admin/users/${userId}/kyc-documents/${docId}`),
 
   updateUserStatus: (userId, payload) =>
     apiRequest(`/api/admin/users/${userId}/status`, {

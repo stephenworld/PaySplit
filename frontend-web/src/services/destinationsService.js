@@ -3,10 +3,14 @@ import { apiRequest, createIdempotencyKey } from "../lib/apiClient";
 export const destinationsService = {
   listBanks: () => apiRequest("/api/banks"),
 
-  resolveBankAccount: ({ bankName, accountNumber }) =>
+  resolveBankAccount: ({ bankCode, bankName, accountNumber }) =>
     apiRequest("/api/banks/resolve", {
       method: "POST",
-      body: { bank_name: bankName, account_number: accountNumber },
+      body: {
+        ...(bankCode ? { bank_code: bankCode } : {}),
+        ...(bankName ? { bank_name: bankName } : {}),
+        account_number: accountNumber,
+      },
     }),
 
   createWallet: ({ name, category, description, targetAmount, noTarget, accent }) =>
@@ -47,11 +51,12 @@ export const destinationsService = {
       body: { amount: Number(amount), direction },
     }),
 
-  createBeneficiary: ({ name, bankName, accountNumber, category, narration }) =>
+  createBeneficiary: ({ name, bankCode, bankName, accountNumber, category, narration }) =>
     apiRequest("/api/beneficiaries", {
       method: "POST",
       body: {
         ...(name ? { name } : {}),
+        ...(bankCode ? { bank_code: bankCode } : {}),
         bank_name: bankName,
         account_number: accountNumber,
         category,
@@ -59,11 +64,12 @@ export const destinationsService = {
       },
     }),
 
-  updateBeneficiary: (beneficiaryId, { name, bankName, accountNumber, category, narration }) =>
+  updateBeneficiary: (beneficiaryId, { name, bankCode, bankName, accountNumber, category, narration }) =>
     apiRequest(`/api/beneficiaries/${beneficiaryId}`, {
       method: "PATCH",
       body: {
         ...(name !== undefined ? { name } : {}),
+        ...(bankCode !== undefined ? { bank_code: bankCode } : {}),
         ...(bankName !== undefined ? { bank_name: bankName } : {}),
         ...(accountNumber !== undefined ? { account_number: accountNumber } : {}),
         ...(category !== undefined ? { category } : {}),
