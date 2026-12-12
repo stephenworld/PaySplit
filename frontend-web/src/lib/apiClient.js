@@ -139,6 +139,25 @@ export async function apiRequest(
   return data;
 }
 
+export async function apiFetchBlob(path) {
+  const token = getAuthToken();
+  const response = await fetch(buildUrl(path), {
+    method: "GET",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    credentials: "include",
+  });
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      setAuthToken(null);
+      unauthorizedHandler?.();
+    }
+    throw new ApiError(`Failed to load file (${response.status})`, response.status);
+  }
+
+  return response.blob();
+}
+
 export async function apiDownload(path, { query, filename } = {}) {
   const token = getAuthToken();
   const response = await fetch(buildUrl(path, query), {
