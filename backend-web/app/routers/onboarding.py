@@ -1,13 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+import base64
+from datetime import date
+from pathlib import Path
+from typing import Literal
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 
 from .. import config
 from ..database import db_session
 from ..helpers import (
     consume_otp,
     dispatch_otp_email,
-    generate_account_number,
     issue_otp,
     mask_account_number,
+    serialize_kyc_document,
     serialize_user,
     utc_iso,
     validate_phone_for_dial_code,
@@ -16,12 +20,60 @@ from ..schemas import (
     IdentityInitiateRequest,
     IdentityVerifyOtpRequest,
     LivenessVerifyRequest,
+    OnboardingProgressRequest,
     ProfileBasicsRequest,
 )
 from ..security import get_current_user
 from ..services.email_service import dispatch_event_email
+from ..services.kyc_service import (
+    verify_biometric_liveness,
+    verify_nigeria_identity,
+)
+from ..services.paystack_service import provision_user_dva
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
+
+MAX_KYC_DOC_BYTES = 2 * 1024 * 1024
+ALLOWED_KYC_EXTENSIONS = {".png", ".jpg", ".jpeg", ".pdf"}
+ALLOWED_KYC_MIME_TYPES = {"image/png", "image/jpeg", "image/jpg", "application/pdf"}
+
+
+def _validate_kyc_document(
+    file_name: str, content_type: str, raw_bytes: bytes
+) -> tuple[str, str]:
+    ext = Path(file_name or "").suffix.lower()
+    normalized_type = (content_type or "").lower().strip()
+    if normalized_type == "image/jpg":
+        normalized_type = "image/jpeg"
+
+    if ext not in ALLOWED_KYC_EXTENSIONS or normalized_type not in ALLOWED_KYC_MIME_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Only PNG, JPG, or PDF identity documents are supported.",
+        )
+
+    if not raw_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Uploaded document file is empty.",
+        )
+
+    if len(raw_bytes) > MAX_KYC_DOC_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Document file must not exceed 2 MB.",
+        )
+
+    is_png = raw_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    is_jpg = raw_bytes.startswith(b"\xff\xd8\xff")
+    is_pdf = raw_bytes.startswith(b"%PDF-")
+    if not (is_png or is_jpg or is_pdf):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid document content. Please upload a valid PNG, JPG, or PDF file.",
+        )
+
+    return Path(file_name or f"document{ext}").name[:120], normalized_type
 
 
 @router.put("/profile-basics")
@@ -41,7 +93,8 @@ def update_profile_basics(
             """
             UPDATE users
             SET country = ?, dial_code = ?, phone = ?,
-                kyc_status = CASE WHEN kyc_status = 'not_started' THEN 'in_progress' ELSE kyc_status END
+                onboarding_step = MAX(onboarding_step, 1),
+                kyc_status = CASE WHEN kyc_status IN ('not_started', 'rejected') THEN 'in_progress' ELSE kyc_status END
             WHERE id = ?
             """,
             (
@@ -59,55 +112,77 @@ def update_profile_basics(
     return {"user": serialize_user(updated)}
 
 
+@router.patch("/progress")
+def update_onboarding_progress(
+    payload: OnboardingProgressRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        conn.execute(
+            """
+            UPDATE users
+            SET onboarding_step = ?,
+                kyc_status = CASE WHEN kyc_status = 'not_started' AND ? > 0 THEN 'in_progress' ELSE kyc_status END
+            WHERE id = ?
+            """,
+            (payload.step, payload.step, current_user["id"]),
+        )
+        updated = conn.execute(
+            "SELECT * FROM users WHERE id = ?",
+            (current_user["id"],),
+        ).fetchone()
+
+    return {"user": serialize_user(updated)}
+
+
 @router.post("/identity/initiate")
 def initiate_identity_verification(
     payload: IdentityInitiateRequest,
     current_user: dict = Depends(get_current_user),
 ):
     cleaned = payload.id_number.strip()
-    legal_name = (payload.legal_name or "").strip()
-    dob = (payload.date_of_birth or "").strip()
-    address = (payload.residential_address or "").strip()
+    if payload.region != "nigeria":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="International identity verification requires uploading your Passport or Driver's License document.",
+        )
 
-    if payload.region == "nigeria":
-        if payload.method not in ("bvn", "nin"):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Select BVN or NIN for Nigeria identity verification.",
-            )
-        if not cleaned.isdigit() or len(cleaned) != 11:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=f"{payload.method.upper()} must be exactly 11 digits.",
-            )
-    else:
-        if not legal_name or not dob or not address:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Legal name, date of birth, and residential address are required for international verification.",
-            )
-        if len(cleaned) < 6:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Enter a valid document number.",
-            )
+    if payload.method not in ("bvn", "nin"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Select BVN or NIN for Nigeria identity verification.",
+        )
+    if not cleaned.isdigit() or len(cleaned) != 11:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"{payload.method.upper()} must be exactly 11 digits.",
+        )
 
     with db_session() as conn:
+        kyc_result = verify_nigeria_identity(
+            conn,
+            method=payload.method,
+            id_number=cleaned,
+            user_row=current_user,
+        )
         conn.execute(
             """
             UPDATE users
-            SET kyc_region = ?, kyc_method = ?, kyc_id_last4 = ?,
-                kyc_legal_name = ?, kyc_dob = ?, kyc_address = ?,
+            SET kyc_region = 'nigeria',
+                kyc_method = ?,
+                kyc_id_last4 = ?,
+                kyc_provider = ?,
+                kyc_provider_ref = ?,
+                kyc_rejection_reason = '',
+                onboarding_step = MAX(onboarding_step, 1),
                 kyc_status = 'in_progress'
             WHERE id = ?
             """,
             (
-                payload.region,
                 payload.method,
                 cleaned[-4:],
-                legal_name,
-                dob,
-                address,
+                kyc_result["provider"],
+                kyc_result.get("providerRef") or "",
                 current_user["id"],
             ),
         )
@@ -120,7 +195,10 @@ def initiate_identity_verification(
         recipient_name=current_user["first_name"] or "",
     )
 
-    res = {"message": "Verification OTP sent to your registered email."}
+    res = {
+        "message": "Verification OTP sent to your registered phone and email.",
+        "provider": kyc_result["provider"],
+    }
     if config.is_dev_env():
         res["devOtp"] = otp_code
     return res
@@ -137,7 +215,170 @@ def verify_identity_otp(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid or expired KYC verification code.",
             )
-    return {"verified": True}
+        conn.execute(
+            "UPDATE users SET onboarding_step = MAX(onboarding_step, 2) WHERE id = ?",
+            (current_user["id"],),
+        )
+        updated = conn.execute(
+            "SELECT * FROM users WHERE id = ?",
+            (current_user["id"],),
+        ).fetchone()
+    return {"verified": True, "user": serialize_user(updated)}
+
+
+@router.post("/identity/document", status_code=status.HTTP_201_CREATED)
+async def upload_international_identity_document(
+    method: Literal["passport", "license"] = Form(...),
+    legal_name: str = Form(..., min_length=2, max_length=120),
+    date_of_birth: str = Form(..., min_length=8, max_length=24),
+    residential_address: str = Form(..., min_length=5, max_length=240),
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+):
+    clean_legal_name = legal_name.strip()
+    clean_dob = date_of_birth.strip()
+    clean_address = residential_address.strip()
+    if len(clean_legal_name) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Full legal name is required for international verification.",
+        )
+    if len(clean_address) < 5:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Residential address is required for international verification.",
+        )
+    try:
+        parsed_dob = date.fromisoformat(clean_dob)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Enter a valid date of birth in YYYY-MM-DD format.",
+        ) from exc
+    today = date.today()
+    age_years = today.year - parsed_dob.year - ((today.month, today.day) < (parsed_dob.month, parsed_dob.day))
+    if parsed_dob >= today or age_years < 18 or age_years > 120:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Applicant must be at least 18 years old with a valid date of birth.",
+        )
+
+    raw_bytes = await file.read()
+    safe_name, content_type = _validate_kyc_document(
+        file.filename or "", file.content_type or "", raw_bytes
+    )
+    encoded = base64.b64encode(raw_bytes).decode("ascii")
+    now_iso = utc_iso()
+    user_id = current_user["id"]
+
+    with db_session() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO kyc_documents (
+                user_id, method, file_name, content_type, file_size, data_base64, status, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, 'pending_review', ?)
+            """,
+            (user_id, method, safe_name, content_type, len(raw_bytes), encoded, now_iso),
+        )
+        conn.execute(
+            """
+            UPDATE users
+            SET kyc_region = 'international',
+                kyc_method = ?,
+                kyc_legal_name = ?,
+                kyc_dob = ?,
+                kyc_address = ?,
+                kyc_status = 'pending_review',
+                kyc_rejection_reason = '',
+                kyc_submitted_at = ?,
+                onboarding_completed = 0,
+                onboarding_step = 2
+            WHERE id = ?
+            """,
+            (method, clean_legal_name, parsed_dob.isoformat(), clean_address, now_iso, user_id),
+        )
+        conn.execute(
+            """
+            UPDATE notifications
+            SET message = 'Your identity document is under compliance review.'
+            WHERE user_id = ? AND action_path = '/dashboard/onboarding'
+            """,
+            (user_id,),
+        )
+        dispatch_event_email(
+            conn,
+            user_id=user_id,
+            event_type="verification_result",
+            event_key=f"kyc_result:{user_id}:pending_review:{cursor.lastrowid}",
+            details={"kycStatus": "pending_review"},
+            is_mandatory=True,
+        )
+        doc_row = conn.execute(
+            "SELECT * FROM kyc_documents WHERE id = ?",
+            (cursor.lastrowid,),
+        ).fetchone()
+        updated_user = conn.execute(
+            "SELECT * FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+
+    return {
+        "user": serialize_user(updated_user),
+        "document": serialize_kyc_document(doc_row),
+    }
+
+
+@router.get("/kyc-document")
+def get_latest_kyc_document(current_user: dict = Depends(get_current_user)):
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM kyc_documents WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+            (current_user["id"],),
+        ).fetchone()
+    return {"document": serialize_kyc_document(row)}
+
+
+@router.get("/kyc-document/{doc_id}/file")
+def download_own_kyc_document(
+    doc_id: int,
+    current_user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM kyc_documents WHERE id = ? AND user_id = ?",
+            (doc_id, current_user["id"]),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    raw_bytes = base64.b64decode(row["data_base64"])
+    return Response(
+        content=raw_bytes,
+        media_type=row["content_type"],
+        headers={"Content-Disposition": f'inline; filename="{row["file_name"]}"'},
+    )
+
+
+@router.post("/resubmit")
+def resubmit_kyc(current_user: dict = Depends(get_current_user)):
+    with db_session() as conn:
+        conn.execute(
+            """
+            UPDATE users
+            SET kyc_status = 'in_progress',
+                kyc_rejection_reason = '',
+                onboarding_completed = 0,
+                onboarding_step = 1
+            WHERE id = ?
+            """,
+            (current_user["id"],),
+        )
+        updated = conn.execute(
+            "SELECT * FROM users WHERE id = ?",
+            (current_user["id"],),
+        ).fetchone()
+    return {"user": serialize_user(updated)}
 
 
 @router.post("/liveness")
@@ -146,72 +387,96 @@ def complete_liveness_verification(
     current_user: dict = Depends(get_current_user),
 ):
     now_iso = utc_iso()
-    region = current_user.get("kyc_region") or "nigeria"
+    user_id = current_user["id"]
+    liveness_res = verify_biometric_liveness(
+        image_data=payload.image_data,
+        user_row=current_user,
+    )
 
     with db_session() as conn:
-        if region == "international":
+        if liveness_res.get("imageBytes"):
             conn.execute(
                 """
-                UPDATE users
-                SET kyc_status = 'pending_review',
-                    onboarding_completed = 0
-                WHERE id = ?
+                INSERT INTO kyc_documents (
+                    user_id, method, file_name, content_type, file_size, data_base64, status, created_at
+                )
+                VALUES (?, 'liveness_selfie', ?, ?, ?, ?, 'approved', ?)
                 """,
-                (current_user["id"],),
+                (
+                    user_id,
+                    liveness_res["fileName"],
+                    liveness_res["contentType"],
+                    len(liveness_res["imageBytes"]),
+                    liveness_res["imageBase64"],
+                    now_iso,
+                ),
             )
-            conn.execute(
-                """
-                UPDATE notifications
-                SET message = 'Your international KYC submission is pending compliance review.'
-                WHERE user_id = ? AND action_path = '/dashboard/onboarding'
-                """,
-                (current_user["id"],),
-            )
-            dispatch_event_email(
+
+        conn.execute(
+            """
+            UPDATE users
+            SET onboarding_completed = 1,
+                onboarding_step = 2,
+                kyc_status = 'approved',
+                kyc_rejection_reason = '',
+                kyc_provider = ?,
+                kyc_provider_ref = COALESCE(NULLIF(kyc_provider_ref, ''), ?),
+                liveness_confidence = ?,
+                tier = 'Tier 2',
+                kyc_verified_at = ?,
+                kyc_submitted_at = COALESCE(kyc_submitted_at, ?)
+            WHERE id = ?
+            """,
+            (
+                liveness_res["provider"],
+                liveness_res.get("providerRef") or "",
+                liveness_res.get("confidence"),
+                now_iso,
+                now_iso,
+                user_id,
+            ),
+        )
+        conn.execute(
+            """
+            UPDATE notifications
+            SET is_read = 1
+            WHERE user_id = ? AND action_path = '/dashboard/onboarding'
+            """,
+            (user_id,),
+        )
+        dva_result = None
+        if config.is_dedicated_dva_enabled():
+            dva_result = provision_user_dva(
                 conn,
-                user_id=current_user["id"],
-                event_type="verification_result",
-                event_key=f"kyc_result:{current_user['id']}:pending_review",
-                details={"kycStatus": "pending_review"},
-                is_mandatory=True,
+                user_id=user_id,
+                raise_on_error=False,
             )
-        else:
-            account_number = current_user["account_number"] or generate_account_number(conn)
-            conn.execute(
-                """
-                UPDATE users
-                SET onboarding_completed = 1,
-                    kyc_status = 'approved',
-                    tier = 'Tier 2',
-                    account_number = ?,
-                    bank_name = 'Providus Bank / PaySplit',
-                    kyc_verified_at = ?
-                WHERE id = ?
-                """,
-                (account_number, now_iso, current_user["id"]),
-            )
-            conn.execute(
-                """
-                UPDATE notifications
-                SET is_read = 1
-                WHERE user_id = ? AND action_path = '/dashboard/onboarding'
-                """,
-                (current_user["id"],),
-            )
-            dispatch_event_email(
-                conn,
-                user_id=current_user["id"],
-                event_type="verification_result",
-                event_key=f"kyc_result:{current_user['id']}:approved",
-                details={
-                    "kycStatus": "approved",
-                    "maskedAccountNumber": mask_account_number(account_number),
-                },
-                is_mandatory=True,
-            )
+
         updated = conn.execute(
             "SELECT * FROM users WHERE id = ?",
-            (current_user["id"],),
+            (user_id,),
         ).fetchone()
+        dispatch_event_email(
+            conn,
+            user_id=user_id,
+            event_type="verification_result",
+            event_key=f"kyc_result:{user_id}:approved",
+            details={
+                "kycStatus": "approved",
+                "maskedAccountNumber": mask_account_number(
+                    updated["account_number"] or config.PAYSTACK_SHARED_ACCOUNT_NUMBER
+                ),
+            },
+            is_mandatory=True,
+        )
 
-    return {"user": serialize_user(updated)}
+    return {
+        "user": serialize_user(updated),
+        "dva": dva_result,
+        "liveness": {
+            "provider": liveness_res["provider"],
+            "approved": bool(liveness_res.get("approved", True)),
+            "confidence": liveness_res.get("confidence"),
+            "providerRef": liveness_res.get("providerRef") or "",
+        },
+    }

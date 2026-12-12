@@ -25,9 +25,11 @@ from .routers import (
     dashboard,
     destinations,
     onboarding,
+    payments,
     profile,
     split_rules,
     transactions,
+    webhooks,
 )
 
 logger = logging.getLogger("paysplit.app")
@@ -151,3 +153,6 @@ app.include_router(destinations.router, prefix="/api")
 app.include_router(split_rules.router, prefix="/api")
 app.include_router(transactions.router, prefix="/api")
 app.include_router(profile.router, prefix="/api")
+app.include_router(payments.router, prefix="/api")
+app.include_router(webhooks.router, prefix="/api")
+app.include_router(webhooks.router)

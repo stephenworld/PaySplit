@@ -1,5 +1,5 @@
 from datetime import datetime
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from ..database import db_session
 from ..helpers import (
@@ -17,6 +17,7 @@ from ..schemas import (
     WalletUpdateRequest,
 )
 from ..security import get_current_user, require_financial_eligibility
+from ..services.bank_service import list_supported_banks, resolve_bank_account_live
 from ..services.ledger_service import (
     get_idempotent_response,
     record_balanced_journal,
@@ -29,51 +30,49 @@ router = APIRouter(tags=["destinations"])
 @router.get("/banks")
 def list_banks():
     with db_session() as conn:
-        rows = conn.execute("SELECT code, name FROM banks ORDER BY name ASC").fetchall()
-    return {"banks": [dict(row) for row in rows]}
+        banks = list_supported_banks(conn)
+    return {"banks": banks}
+
+
+@router.get("/banks/resolve")
+def resolve_bank_account_get(
+    account_number: str = Query(..., pattern=r"^\d{10}$"),
+    bank_code: str = Query(default="", max_length=24),
+    bank_name: str = Query(default="", max_length=120),
+    current_user: dict = Depends(get_current_user),
+):
+    if not bank_code.strip() and not bank_name.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Provide bank_code or bank_name to verify the account.",
+        )
+    with db_session() as conn:
+        return resolve_bank_account_live(
+            conn,
+            bank_code=bank_code,
+            bank_name=bank_name,
+            account_number=account_number,
+        )
 
 
 @router.post("/banks/resolve")
+@router.post("/banks/verify")
 def resolve_bank_account(
     payload: BankResolveRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    bank_name = payload.bank_name.strip()
-    account_number = payload.account_number.strip()
-
+    if not (payload.bank_code or "").strip() and not (payload.bank_name or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Provide bank_code or bank_name to verify the account.",
+        )
     with db_session() as conn:
-        match = conn.execute(
-            """
-            SELECT account_name FROM bank_accounts_directory
-            WHERE LOWER(bank_name) = LOWER(?) AND account_number = ?
-            """,
-            (bank_name, account_number),
-        ).fetchone()
-
-        if not match:
-            user_match = conn.execute(
-                """
-                SELECT first_name, last_name FROM users
-                WHERE account_number = ? AND LOWER(bank_name) = LOWER(?)
-                """,
-                (account_number, bank_name),
-            ).fetchone()
-            if user_match:
-                return {
-                    "bankName": bank_name,
-                    "accountNumber": account_number,
-                    "accountName": f"{user_match['first_name']} {user_match['last_name']}",
-                }
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Account could not be resolved for the selected bank.",
-            )
-
-    return {
-        "bankName": bank_name,
-        "accountNumber": account_number,
-        "accountName": match["account_name"],
-    }
+        return resolve_bank_account_live(
+            conn,
+            bank_code=payload.bank_code or "",
+            bank_name=payload.bank_name or "",
+            account_number=payload.account_number,
+        )
 
 
 @router.get("/wallets")
@@ -369,25 +368,18 @@ def create_beneficiary(
     current_user: dict = Depends(get_current_user),
 ):
     now_iso = utc_iso()
-    bank_name = payload.bank_name.strip()
     account_number = payload.account_number.strip()
 
     with db_session() as conn:
-        resolved_name = payload.name.strip() if payload.name else None
-        if not resolved_name:
-            match = conn.execute(
-                """
-                SELECT account_name FROM bank_accounts_directory
-                WHERE LOWER(bank_name) = LOWER(?) AND account_number = ?
-                """,
-                (bank_name, account_number),
-            ).fetchone()
-            if not match:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Could not resolve recipient name for this bank account.",
-                )
-            resolved_name = match["account_name"]
+        resolved = resolve_bank_account_live(
+            conn,
+            bank_code=payload.bank_code or "",
+            bank_name=payload.bank_name,
+            account_number=account_number,
+        )
+        resolved_name = resolved["accountName"]
+        verified_bank_code = resolved["bankCode"]
+        verified_bank_name = resolved["bankName"]
 
         salary_row = conn.execute(
             "SELECT expected_payday FROM salary_profiles WHERE user_id = ?",
@@ -398,15 +390,16 @@ def create_beneficiary(
         cursor = conn.execute(
             """
             INSERT INTO beneficiaries (
-                user_id, name, bank_name, account_number, category,
+                user_id, name, bank_code, bank_name, account_number, category,
                 narration, status, next_split, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
             """,
             (
                 current_user["id"],
                 resolved_name,
-                bank_name,
+                verified_bank_code,
+                verified_bank_name,
                 account_number,
                 payload.category.strip(),
                 payload.narration.strip(),
@@ -442,48 +435,55 @@ def update_beneficiary(
             )
 
         next_bank = payload.bank_name.strip() if payload.bank_name is not None else existing["bank_name"]
+        next_code = payload.bank_code.strip() if payload.bank_code is not None else (existing["bank_code"] or "")
         next_acct = payload.account_number.strip() if payload.account_number is not None else existing["account_number"]
         next_cat = payload.category.strip() if payload.category is not None else existing["category"]
         next_narr = payload.narration.strip() if payload.narration is not None else existing["narration"]
 
         bank_or_acct_changed = (
             next_bank.lower() != existing["bank_name"].lower()
+            or next_code != (existing["bank_code"] or "")
             or next_acct != existing["account_number"]
         )
         if bank_or_acct_changed:
-            match = conn.execute(
-                """
-                SELECT account_name FROM bank_accounts_directory
-                WHERE LOWER(bank_name) = LOWER(?) AND account_number = ?
-                """,
-                (next_bank, next_acct),
-            ).fetchone()
-            if not match:
-                user_match = conn.execute(
-                    """
-                    SELECT first_name, last_name FROM users
-                    WHERE account_number = ? AND LOWER(bank_name) = LOWER(?)
-                    """,
-                    (next_acct, next_bank),
-                ).fetchone()
-                if not user_match:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail="Updated bank or account number could not be verified.",
-                    )
-                next_name = f"{user_match['first_name']} {user_match['last_name']}".strip()
-            else:
-                next_name = match["account_name"]
+            resolved = resolve_bank_account_live(
+                conn,
+                bank_code=next_code,
+                bank_name=next_bank,
+                account_number=next_acct,
+            )
+            next_name = resolved["accountName"]
+            next_code = resolved["bankCode"]
+            next_bank = resolved["bankName"]
+            next_acct = resolved["accountNumber"]
         else:
             next_name = payload.name.strip() if payload.name is not None else existing["name"]
 
         conn.execute(
             """
             UPDATE beneficiaries
-            SET name = ?, bank_name = ?, account_number = ?, category = ?, narration = ?, updated_at = ?
+            SET name = ?,
+                bank_code = ?,
+                bank_name = ?,
+                account_number = ?,
+                category = ?,
+                narration = ?,
+                paystack_recipient_code = CASE WHEN ? THEN '' ELSE paystack_recipient_code END,
+                updated_at = ?
             WHERE id = ? AND user_id = ?
             """,
-            (next_name, next_bank, next_acct, next_cat, next_narr, now_iso, beneficiary_id, current_user["id"]),
+            (
+                next_name,
+                next_code,
+                next_bank,
+                next_acct,
+                next_cat,
+                next_narr,
+                1 if bank_or_acct_changed else 0,
+                now_iso,
+                beneficiary_id,
+                current_user["id"],
+            ),
         )
         conn.execute(
             """

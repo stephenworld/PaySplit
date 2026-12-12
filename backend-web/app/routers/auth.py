@@ -12,6 +12,7 @@ from ..helpers import (
     seed_new_user_records,
     serialize_user,
     utc_now,
+    validate_phone_for_dial_code,
 )
 from ..schemas import (
     ForgotPasswordRequest,
@@ -55,6 +56,16 @@ def _set_auth_cookie(response: Response, token: str, remember: bool = False) -> 
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
 def signup(payload: SignupRequest):
     normalized_email = payload.email.strip().lower()
+    raw_phone = (payload.phone or "").strip()
+    dial_code = (payload.dial_code or "+234").strip() or "+234"
+    if raw_phone:
+        phone_err = validate_phone_for_dial_code(dial_code, raw_phone)
+        if phone_err:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=phone_err,
+            )
+
     ensure_email_service_ready()
     now = utc_now()
     now_iso = now.isoformat()
@@ -82,12 +93,19 @@ def signup(payload: SignupRequest):
             conn.execute(
                 """
                 UPDATE users
-                SET first_name = ?, last_name = ?, password_hash = ?, has_password = ?, password_updated_at = ?
+                SET first_name = ?, last_name = ?,
+                    phone = CASE WHEN ? != '' THEN ? ELSE phone END,
+                    dial_code = CASE WHEN ? != '' THEN ? ELSE dial_code END,
+                    password_hash = ?, has_password = ?, password_updated_at = ?
                 WHERE id = ?
                 """,
                 (
                     payload.first_name.strip(),
                     payload.last_name.strip(),
+                    raw_phone,
+                    raw_phone,
+                    raw_phone,
+                    dial_code,
                     password_hash,
                     has_password,
                     now.strftime("%d.%m.%Y"),
@@ -99,16 +117,17 @@ def signup(payload: SignupRequest):
             cursor = conn.execute(
                 """
                 INSERT INTO users (
-                    first_name, last_name, email, phone, password_hash, has_password,
+                    first_name, last_name, email, phone, dial_code, password_hash, has_password,
                     account_id, member_since, password_updated_at, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     payload.first_name.strip(),
                     payload.last_name.strip(),
                     normalized_email,
-                    normalized_email if "@" not in normalized_email else "",
+                    raw_phone if raw_phone else (normalized_email if "@" not in normalized_email else ""),
+                    dial_code,
                     password_hash,
                     has_password,
                     account_id,

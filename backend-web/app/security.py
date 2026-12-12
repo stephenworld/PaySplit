@@ -107,10 +107,10 @@ def is_user_financially_eligible(current_user: dict) -> tuple[bool, str]:
             current_user.get("kyc_status") == "approved"
             or bool(current_user.get("onboarding_completed"))
         )
-        if not kyc_ok or not current_user.get("account_number"):
+        if not kyc_ok:
             return (
                 False,
-                "Complete KYC identity verification and salary account provisioning to unlock financial actions.",
+                "Complete KYC identity verification to unlock financial actions.",
             )
 
     return True, ""

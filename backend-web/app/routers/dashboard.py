@@ -6,6 +6,8 @@ from ..database import db_session
 from ..helpers import (
     compute_next_expected_date,
     compute_rule_amount,
+    format_display_timestamp,
+    get_platform_limits,
     parse_payday_day,
     serialize_beneficiary,
     serialize_split_rule,
@@ -14,10 +16,13 @@ from ..helpers import (
     serialize_wallet,
     utc_iso,
     utc_now,
+    validate_salary_payin_amount,
 )
 from ..schemas import PartitionSetupRequest, SalaryDepositRequest
 from ..security import get_current_user, require_financial_eligibility
+from ..services.bank_service import resolve_bank_account_live
 from ..services.ledger_service import get_idempotent_response, save_idempotent_response
+from ..services.paystack_service import get_shared_account_info
 from ..services.split_service import execute_salary_split
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -116,9 +121,30 @@ def _build_dashboard_summary(
 
     expected_payday = salary_profile.get("expected_payday", "28th")
     next_expected_date = compute_next_expected_date(expected_payday)
+    platform_limits = get_platform_limits(conn)
+
+    now = utc_now()
+    current_month = now.strftime("%Y-%m")
+    salary_received_this_cycle = any(
+        (not txn.get("is_test"))
+        and txn.get("type") == "inflow"
+        and txn.get("status") == "Success"
+        and str(txn.get("created_at", "")).startswith(current_month)
+        for txn in raw_txns
+    )
+    payday_num = parse_payday_day(expected_payday)
+    salary_awaited = bool(
+        current_user.get("onboarding_completed")
+        and payday_num is not None
+        and now.day > payday_num
+        and not salary_received_this_cycle
+    )
 
     return {
         "user": serialize_user(current_user),
+        "sharedPaystackAccount": get_shared_account_info(),
+        "transferFeeNgn": platform_limits["transferFeeNgn"],
+        "salaryAwaited": salary_awaited,
         "salaryIncome": {
             "employer": salary_profile.get("employer", ""),
             "currency": salary_profile.get("currency", "NGN"),
@@ -134,6 +160,9 @@ def _build_dashboard_summary(
         "linkedPaymentMethod": {
             "type": salary_profile.get("payment_method_type", ""),
             "provider": salary_profile.get("payment_provider", ""),
+            "bankCode": salary_profile.get("payment_bank_code", ""),
+            "accountNumber": salary_profile.get("payment_account_number", ""),
+            "accountName": salary_profile.get("payment_account_name", ""),
             "label": salary_profile.get("payment_label", ""),
             "last4": salary_profile.get("payment_last4", ""),
         },
@@ -156,6 +185,7 @@ def _build_dashboard_summary(
                 "message": n["message"],
                 "actionLabel": n["action_label"],
                 "actionPath": n["action_path"],
+                "createdAt": format_display_timestamp(n["created_at"]),
             }
             for n in notif_rows
         ],
@@ -187,13 +217,37 @@ def complete_partition_setup(
     estimated_next = compute_next_expected_date(payload.expected_payday.strip())
 
     payment_label = ""
-    if payload.payment_method_type == "bank" and payload.payment_provider:
-        payment_label = f"Direct deposit via {payload.payment_provider}"
-    elif payload.payment_method_type == "card":
-        suffix = f" (•••• {payload.payment_last4})" if payload.payment_last4 else ""
-        payment_label = f"Direct debit via linked card{suffix}"
+    payment_provider = payload.payment_provider
+    payment_bank_code = payload.payment_bank_code or ""
+    payment_account_number = payload.payment_account_number or ""
+    payment_account_name = payload.payment_account_name or ""
+    payment_last4 = payload.payment_last4
 
     with db_session() as conn:
+        if payload.payment_method_type == "bank":
+            if not payment_account_number or (
+                not payment_bank_code.strip() and not (payment_provider or "").strip()
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Select a supported bank and enter a verified 10-digit account number.",
+                )
+            resolved = resolve_bank_account_live(
+                conn,
+                bank_code=payment_bank_code,
+                bank_name=payment_provider or "",
+                account_number=payment_account_number,
+            )
+            payment_bank_code = resolved["bankCode"]
+            payment_provider = resolved["bankName"]
+            payment_account_number = resolved["accountNumber"]
+            payment_account_name = resolved["accountName"]
+            payment_last4 = payment_account_number[-4:]
+            payment_label = f"Direct deposit via {payment_provider} (•••• {payment_last4})"
+        elif payload.payment_method_type == "card":
+            suffix = f" (•••• {payment_last4})" if payment_last4 else ""
+            payment_label = f"Direct debit via linked card{suffix}"
+
         conn.execute(
             """
             UPDATE salary_profiles
@@ -203,6 +257,9 @@ def complete_partition_setup(
                 expected_payday = ?,
                 payment_method_type = COALESCE(?, payment_method_type),
                 payment_provider = COALESCE(?, payment_provider),
+                payment_bank_code = CASE WHEN ? != '' THEN ? ELSE payment_bank_code END,
+                payment_account_number = CASE WHEN ? != '' THEN ? ELSE payment_account_number END,
+                payment_account_name = CASE WHEN ? != '' THEN ? ELSE payment_account_name END,
                 payment_label = CASE WHEN ? != '' THEN ? ELSE payment_label END,
                 payment_last4 = COALESCE(?, payment_last4),
                 partitions_configured = 1,
@@ -216,10 +273,16 @@ def complete_partition_setup(
                 payload.monthly_salary,
                 payload.expected_payday.strip(),
                 payload.payment_method_type,
-                payload.payment_provider,
+                payment_provider,
+                payment_bank_code,
+                payment_bank_code,
+                payment_account_number,
+                payment_account_number,
+                payment_account_name,
+                payment_account_name,
                 payment_label,
                 payment_label,
-                payload.payment_last4,
+                payment_last4,
                 estimated_next,
                 now_iso,
                 user_id,
@@ -249,6 +312,8 @@ def record_salary_deposit(
         if cached is not None:
             return cached
 
+        validate_salary_payin_amount(conn, deposit_amount)
+
         salary_row = conn.execute(
             "SELECT * FROM salary_profiles WHERE user_id = ?",
             (user_id,),
@@ -275,6 +340,18 @@ def record_salary_deposit(
             resource_id=execution["id"],
         )
     return summary
+
+
+@router.patch("/notifications/read-all")
+def mark_all_notifications_read(
+    current_user: dict = Depends(get_current_user),
+):
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0",
+            (current_user["id"],),
+        )
+    return {"ok": True}
 
 
 @router.patch("/notifications/{notification_id}/read")

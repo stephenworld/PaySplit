@@ -86,6 +86,37 @@ BREVO_API_KEY = _clean_env("BREVO_API_KEY", "")
 BREVO_API_URL = normalize_brevo_api_url(_clean_env("BREVO_API_URL", DEFAULT_BREVO_API_URL))
 EMAIL_FROM = _clean_env("EMAIL_FROM", "")
 EMAIL_FROM_NAME = _clean_env("EMAIL_FROM_NAME", "PaySplit") or "PaySplit"
+
+def _clean_bool(name: str, default: bool = False) -> bool:
+    raw = _clean_env(name, "true" if default else "false").lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+# Paystack payment, DVA, transfer & Nigerian bank verification configuration
+BANK_PROVIDER = _clean_env("BANK_PROVIDER", "paystack").lower() or "paystack"
+PAYSTACK_SECRET_KEY = _clean_env("PAYSTACK_SECRET_KEY", "")
+PAYSTACK_PUBLIC_KEY = _clean_env("PAYSTACK_PUBLIC_KEY", "")
+PAYSTACK_API_URL = _clean_env("PAYSTACK_API_URL", "https://api.paystack.co").rstrip("/")
+PAYSTACK_DVA_MODE = (_clean_env("PAYSTACK_DVA_MODE", "shared").lower() or "shared")
+PAYSTACK_DVA_PREFERRED_BANK = _clean_env("PAYSTACK_DVA_PREFERRED_BANK", "titan-paystack") or "titan-paystack"
+PAYSTACK_TRANSFERS_ENABLED = _clean_bool("PAYSTACK_TRANSFERS_ENABLED", False)
+PAYSTACK_SHARED_BANK_NAME = _clean_env("PAYSTACK_SHARED_BANK_NAME", "")
+PAYSTACK_SHARED_ACCOUNT_NUMBER = _clean_env("PAYSTACK_SHARED_ACCOUNT_NUMBER", "")
+PAYSTACK_SHARED_ACCOUNT_NAME = _clean_env("PAYSTACK_SHARED_ACCOUNT_NAME", "")
+
+# Self-contained KYC & Live Camera Face Verification configuration
+KYC_PROVIDER = (_clean_env("KYC_PROVIDER", "local").lower() or "local")
+KYC_REQUIRE_LIVENESS_IMAGE = _clean_bool("KYC_REQUIRE_LIVENESS_IMAGE", True)
+
+
+def is_dedicated_dva_enabled() -> bool:
+    """Return True when per-user Paystack Dedicated Virtual Accounts are enabled."""
+    return PAYSTACK_DVA_MODE == "dedicated" and bool(PAYSTACK_SECRET_KEY)
+
+
+def is_paystack_transfers_enabled() -> bool:
+    """Return True when real Paystack Transfers are enabled for beneficiary splits."""
+    return bool(PAYSTACK_TRANSFERS_ENABLED) and bool(PAYSTACK_SECRET_KEY)
 FRONTEND_URL = (
     _clean_env(
         "FRONTEND_URL",
@@ -151,6 +182,11 @@ def validate_startup_config() -> list[str]:
     if not BREVO_API_KEY or not EMAIL_FROM:
         warnings.append(
             "BREVO_API_KEY or EMAIL_FROM is missing; email verification endpoints will return HTTP 503 until configured."
+        )
+
+    if not PAYSTACK_SECRET_KEY:
+        warnings.append(
+            "PAYSTACK_SECRET_KEY is missing; live bank account resolution endpoints will return HTTP 503 until configured."
         )
 
     if fatal_errors:

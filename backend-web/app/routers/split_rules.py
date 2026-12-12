@@ -112,14 +112,6 @@ def _validate_allocation_budget(
             detail="Percentage allocation cannot exceed 100%.",
         )
 
-    salary_row = conn.execute(
-        "SELECT monthly_salary FROM salary_profiles WHERE user_id = ?",
-        (user_id,),
-    ).fetchone()
-    monthly_salary = float(salary_row["monthly_salary"]) if salary_row else 0.0
-    if monthly_salary <= 0:
-        return
-
     other_rules = conn.execute(
         """
         SELECT id, method, value FROM split_rules
@@ -127,6 +119,27 @@ def _validate_allocation_budget(
         """,
         (user_id,),
     ).fetchall()
+
+    if method == "percentage":
+        other_pct = sum(
+            float(r["value"])
+            for r in other_rules
+            if r["id"] != exclude_rule_id and r["method"] == "percentage"
+        )
+        if other_pct + float(value) > 100.0 + 1e-9:
+            available_pct = max(0.0, round(100.0 - other_pct, 2))
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Percentage split total cannot exceed 100% ({available_pct:g}% remaining).",
+            )
+
+    salary_row = conn.execute(
+        "SELECT monthly_salary FROM salary_profiles WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()
+    monthly_salary = float(salary_row["monthly_salary"]) if salary_row else 0.0
+    if monthly_salary <= 0:
+        return
 
     other_allocated = sum(
         compute_rule_amount(r, monthly_salary)

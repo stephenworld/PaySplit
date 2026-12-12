@@ -1,5 +1,7 @@
 from typing import Iterable
 
+from .. import config
+
 
 def _ascii_text(value: object) -> str:
     text = str(value if value is not None else "")
@@ -123,8 +125,16 @@ def build_statement_pdf(
     net_total = round(total_inflows - total_outflows, 2)
 
     full_name = f"{user.get('first_name', '')} {user.get('last_name', '')}".strip()
-    account_number = user.get("account_number") or "Pending KYC"
-    bank_name = user.get("bank_name") or "Providus Bank / PaySplit"
+    account_number = (
+        user.get("account_number")
+        or config.PAYSTACK_SHARED_ACCOUNT_NUMBER
+        or "Paystack Checkout"
+    )
+    bank_name = (
+        user.get("bank_name")
+        or config.PAYSTACK_SHARED_BANK_NAME
+        or "Paystack Checkout"
+    )
 
     pages: list[list[str]] = []
     first_page: list[str] = [

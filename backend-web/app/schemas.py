@@ -21,6 +21,8 @@ class SignupRequest(BaseModel):
     first_name: str = Field(min_length=1, max_length=80)
     last_name: str = Field(min_length=1, max_length=80)
     email: str = Field(min_length=3, max_length=160)
+    phone: str | None = Field(default=None, max_length=24)
+    dial_code: str | None = Field(default="+234", max_length=10)
     password: str | None = Field(default=None, min_length=8, max_length=128)
 
     @field_validator("password")
@@ -68,6 +70,10 @@ class ProfileBasicsRequest(BaseModel):
     phone: str = Field(min_length=7, max_length=24)
 
 
+class OnboardingProgressRequest(BaseModel):
+    step: int = Field(ge=0, le=2)
+
+
 class IdentityInitiateRequest(BaseModel):
     region: Literal["nigeria", "international"]
     method: Literal["bvn", "nin", "passport", "license"]
@@ -82,11 +88,12 @@ class IdentityVerifyOtpRequest(BaseModel):
 
 
 class LivenessVerifyRequest(BaseModel):
-    image_data: str | None = None
+    image_data: str = Field(min_length=16)
 
 
 class BankResolveRequest(BaseModel):
-    bank_name: str = Field(min_length=2, max_length=120)
+    bank_code: str | None = Field(default=None, max_length=24)
+    bank_name: str | None = Field(default=None, max_length=120)
     account_number: str = Field(pattern=r"^\d{10}$")
 
 
@@ -115,7 +122,8 @@ class WalletMoveRequest(BaseModel):
 
 class BeneficiaryCreateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
-    bank_name: str = Field(min_length=2, max_length=120)
+    bank_code: str | None = Field(default=None, max_length=24)
+    bank_name: str = Field(min_length=1, max_length=120)
     account_number: str = Field(pattern=r"^\d{10}$")
     category: str = Field(min_length=1, max_length=60)
     narration: str = Field(default="", max_length=250)
@@ -123,7 +131,8 @@ class BeneficiaryCreateRequest(BaseModel):
 
 class BeneficiaryUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
-    bank_name: str | None = Field(default=None, min_length=2, max_length=120)
+    bank_code: str | None = Field(default=None, max_length=24)
+    bank_name: str | None = Field(default=None, min_length=1, max_length=120)
     account_number: str | None = Field(default=None, pattern=r"^\d{10}$")
     category: str | None = Field(default=None, min_length=1, max_length=60)
     narration: str | None = Field(default=None, max_length=250)
@@ -158,6 +167,9 @@ class PartitionSetupRequest(BaseModel):
     expected_payday: str = Field(min_length=1, max_length=12)
     payment_method_type: Literal["card", "bank"] | None = None
     payment_provider: str | None = None
+    payment_bank_code: str | None = Field(default=None, max_length=24)
+    payment_account_number: str | None = Field(default=None, pattern=r"^\d{10}$")
+    payment_account_name: str | None = Field(default=None, max_length=120)
     payment_last4: str | None = None
 
 
@@ -215,9 +227,12 @@ class AdminStatusUpdateRequest(BaseModel):
         "not_started",
         "in_progress",
         "pending_review",
+        "action_required",
         "approved",
         "rejected",
+        "reverification_required",
     ] | None = None
+    rejection_reason: str | None = Field(default=None, max_length=500)
 
 
 class AdminPaySalaryRequest(BaseModel):
@@ -238,3 +253,12 @@ class AdminSettingsUpdateRequest(BaseModel):
     min_salary_payin_ngn: float | None = Field(default=None, gt=0)
     max_salary_payin_ngn: float | None = Field(default=None, gt=0)
     require_kyc_for_splits: bool | None = None
+
+
+class PaystackInitializeRequest(BaseModel):
+    amount: float = Field(gt=0, le=100_000_000)
+    callback_url: str | None = Field(default=None, max_length=500)
+
+
+class DvaProvisionRequest(BaseModel):
+    preferred_bank: str | None = Field(default=None, max_length=64)

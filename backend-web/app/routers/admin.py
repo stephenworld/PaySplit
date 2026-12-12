@@ -1,19 +1,22 @@
+import base64
 import json
 import math
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
+from .. import config
 from ..database import db_session
 from ..helpers import (
     format_display_timestamp,
     format_short_date,
-    generate_account_number,
     mask_account_number,
     serialize_beneficiary,
+    serialize_kyc_document,
     serialize_split_rule,
     serialize_transaction,
     serialize_user,
     serialize_wallet,
     utc_iso,
+    validate_salary_payin_amount,
 )
 from ..schemas import (
     AdminDestinationStatusRequest,
@@ -35,8 +38,15 @@ from ..services.ledger_service import (
     record_balanced_journal,
     save_idempotent_response,
 )
+from ..services.paystack_service import (
+    apply_transfer_settlement_result,
+    initiate_beneficiary_transfer,
+    provision_user_dva,
+    verify_transfer_remote,
+)
 from ..services.split_service import (
     execute_salary_split,
+    recalculate_execution_status,
     serialize_execution,
     serialize_execution_item,
 )
@@ -102,8 +112,6 @@ def _check_payin_eligibility(user_row) -> tuple[bool, str]:
     kyc_ok = user_row["kyc_status"] == "approved" or bool(user_row["onboarding_completed"])
     if not kyc_ok:
         return False, "KYC identity & liveness verification incomplete."
-    if not user_row["account_number"]:
-        return False, "Salary collection account not provisioned."
     return True, "Eligible for salary pay-in."
 
 
@@ -121,7 +129,10 @@ def _serialize_admin_employee(user_row, salary_row, total_paid: float, latest_pa
         "joinedDateShort": format_short_date(user_row["created_at"]),
         "kycVerified": kyc_ok,
         "kycMethodDetail": kyc_subtitle,
-        "salaryAccountMasked": f"{mask_account_number(user_row['account_number'])} {salary_data.get('currency', 'NGN')}",
+        "salaryAccountMasked": (
+            f"{mask_account_number(user_row['account_number'] or config.PAYSTACK_SHARED_ACCOUNT_NUMBER)} "
+            f"{salary_data.get('currency', 'NGN')}"
+        ),
         "totalAmountPaid": float(total_paid),
         "payDate": salary_data.get("expected_payday", "28th"),
         "salaryAmount": float(salary_data.get("monthly_salary", 0)),
@@ -428,6 +439,15 @@ def get_admin_user_detail(user_id: int, admin_user: dict = Depends(require_admin
             "SELECT * FROM split_executions WHERE user_id = ? ORDER BY id DESC LIMIT 25",
             (user_id,),
         ).fetchall()
+        kyc_doc_rows = conn.execute(
+            """
+            SELECT id, user_id, method, file_name, content_type, file_size, status, created_at
+            FROM kyc_documents
+            WHERE user_id = ?
+            ORDER BY id DESC
+            """,
+            (user_id,),
+        ).fetchall()
 
         executions = []
         for ex in exec_rows:
@@ -480,25 +500,55 @@ def get_admin_user_detail(user_id: int, admin_user: dict = Depends(require_admin
     )
 
     kyc_ok = employee["kycVerified"]
+    raw_kyc = user_row["kyc_status"] or ("approved" if kyc_ok else "not_started")
+    rejection_reason = user_row["kyc_rejection_reason"] or ""
+    kyc_docs = [serialize_kyc_document(d) for d in kyc_doc_rows]
     submitted_date = (
-        (user_row["kyc_verified_at"] or user_row["created_at"])[:10]
-        if kyc_ok or user_row["kyc_id_last4"]
+        (user_row["kyc_submitted_at"] or user_row["kyc_verified_at"] or user_row["created_at"])[:10]
+        if kyc_ok or user_row["kyc_id_last4"] or kyc_docs
         else None
     )
+    gov_id_status = {
+        "approved": "Approved",
+        "pending_review": "Pending Review",
+        "rejected": "Rejected",
+        "in_progress": "In Progress",
+        "not_started": "Not Started",
+    }.get(raw_kyc, "Not Started")
+
+    is_intl = (user_row["kyc_region"] or "nigeria") == "international"
     kyc_checklist = [
         {
-            "id": "biometric",
-            "label": "Biometric Selfie",
-            "status": "Approved" if kyc_ok else ("Pending" if user_row["kyc_status"] == "pending_review" else "Not Started"),
+            "id": "gov_id",
+            "label": (
+                f"{(user_row['kyc_method'] or 'passport').replace('license', 'Driver License').title()} Document Upload"
+                if is_intl
+                else (user_row["kyc_method"] or "bvn").upper()
+            ),
+            "status": gov_id_status,
             "submittedDate": submitted_date or "Pending",
-            "verifiedBy": "Automated Liveness AI" if kyc_ok else "Awaiting submission",
+            "verifiedBy": (
+                "Compliance Identity Review"
+                if is_intl and kyc_ok
+                else ("Compliance Identity Provider" if kyc_ok else ("Awaiting admin review" if raw_kyc == "pending_review" else ""))
+            ),
+            "rejectionReason": rejection_reason if raw_kyc == "rejected" else "",
         },
         {
-            "id": "gov_id",
-            "label": (user_row["kyc_method"] or "bvn").upper(),
-            "status": "Approved" if kyc_ok else ("In Progress" if user_row["kyc_id_last4"] else "Not Started"),
+            "id": "biometric",
+            "label": "Biometric Selfie" if not is_intl else "Compliance Liveness / Review",
+            "status": (
+                "Approved"
+                if kyc_ok
+                else (
+                    "Pending Review"
+                    if raw_kyc == "pending_review"
+                    else ("Rejected" if raw_kyc == "rejected" else "Not Started")
+                )
+            ),
             "submittedDate": submitted_date or "Pending",
-            "verifiedBy": "Compliance Identity Provider" if kyc_ok else "",
+            "verifiedBy": "Live Face Detection" if (kyc_ok and not is_intl) else ("Admin Compliance" if kyc_ok else "Awaiting submission"),
+            "rejectionReason": "",
         },
     ]
 
@@ -519,16 +569,55 @@ def get_admin_user_detail(user_id: int, admin_user: dict = Depends(require_admin
         "wallets": wallets,
         "beneficiaries": beneficiaries,
         "profileVerification": {
-            "accountNumber": user_row["account_number"] or "Pending KYC",
+            "accountNumber": (
+                user_row["account_number"]
+                or config.PAYSTACK_SHARED_ACCOUNT_NUMBER
+                or "Paystack Shared Checkout"
+            ),
             "accountName": employee["fullName"],
-            "bankName": user_row["bank_name"],
+            "bankName": (
+                user_row["bank_name"]
+                or config.PAYSTACK_SHARED_BANK_NAME
+                or "Paystack Checkout"
+            ),
             "salaryAmount": employee["salaryAmount"],
             "currency": employee["currency"],
             "maskedPhone": masked_phone,
             "maskedGovernmentId": masked_gov_id,
+            "legalName": user_row["kyc_legal_name"] or "",
+            "dateOfBirth": user_row["kyc_dob"] or "",
+            "residentialAddress": user_row["kyc_address"] or "",
+            "kycStatus": raw_kyc,
+            "kycRegion": user_row["kyc_region"] or "nigeria",
+            "kycRejectionReason": rejection_reason,
+            "kycDocuments": kyc_docs,
             "kycChecklist": kyc_checklist,
         },
     }
+
+
+@router.get("/users/{user_id}/kyc-documents/{doc_id}")
+def get_admin_user_kyc_document_file(
+    user_id: int,
+    doc_id: int,
+    admin_user: dict = Depends(require_admin),
+):
+    with db_session() as conn:
+        doc = conn.execute(
+            "SELECT * FROM kyc_documents WHERE id = ? AND user_id = ?",
+            (doc_id, user_id),
+        ).fetchone()
+    if not doc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="KYC document not found."
+        )
+
+    raw_bytes = base64.b64decode(doc["data_base64"])
+    return Response(
+        content=raw_bytes,
+        media_type=doc["content_type"],
+        headers={"Content-Disposition": f'inline; filename="{doc["file_name"]}"'},
+    )
 
 
 @router.patch("/users/{user_id}/status")
@@ -557,23 +646,76 @@ def update_admin_user_status(
             summary_parts.append(f"account_status={payload.account_status}")
 
         if payload.kyc_status is not None:
+            rejection_reason = (payload.rejection_reason or "").strip()
+            if payload.kyc_status in {"rejected", "action_required", "reverification_required"} and not rejection_reason:
+                detail_msg = (
+                    "Please provide a rejection reason when rejecting KYC."
+                    if payload.kyc_status == "rejected"
+                    else "Please provide instructions describing the required KYC action."
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=detail_msg,
+                )
+
             updates.append("kyc_status = ?")
             params.append(payload.kyc_status)
             summary_parts.append(f"kyc_status={payload.kyc_status}")
             if payload.kyc_status == "approved":
-                acc_num = user_row["account_number"] or generate_account_number(conn)
                 updates.extend(
                     [
                         "onboarding_completed = 1",
+                        "onboarding_step = 2",
+                        "kyc_rejection_reason = ''",
                         "tier = 'Tier 2'",
-                        "account_number = ?",
-                        "bank_name = 'Providus Bank / PaySplit'",
                         "kyc_verified_at = COALESCE(kyc_verified_at, ?)",
                     ]
                 )
-                params.extend([acc_num, now_iso])
-            elif payload.kyc_status in {"rejected", "not_started"}:
-                updates.append("onboarding_completed = 0")
+                params.append(now_iso)
+                conn.execute(
+                    "UPDATE kyc_documents SET status = 'approved' WHERE user_id = ? AND status = 'pending_review'",
+                    (user_id,),
+                )
+                conn.execute(
+                    "UPDATE notifications SET is_read = 1 WHERE user_id = ? AND action_path = '/dashboard/onboarding'",
+                    (user_id,),
+                )
+            elif payload.kyc_status in {"rejected", "action_required", "reverification_required"}:
+                updates.extend(
+                    [
+                        "onboarding_completed = 0",
+                        "onboarding_step = 1",
+                        "kyc_rejection_reason = ?",
+                    ]
+                )
+                params.append(rejection_reason)
+                summary_parts.append(f"reason={rejection_reason}")
+                if payload.kyc_status == "rejected":
+                    conn.execute(
+                        "UPDATE kyc_documents SET status = 'rejected' WHERE user_id = ? AND status = 'pending_review'",
+                        (user_id,),
+                    )
+                notif_prefix = {
+                    "rejected": "KYC verification rejected",
+                    "action_required": "KYC action required",
+                    "reverification_required": "KYC re-verification required",
+                }[payload.kyc_status]
+                conn.execute(
+                    """
+                    UPDATE notifications
+                    SET message = ?, is_read = 0
+                    WHERE user_id = ? AND action_path = '/dashboard/onboarding'
+                    """,
+                    (f"{notif_prefix}: {rejection_reason}", user_id),
+                )
+            elif payload.kyc_status == "not_started":
+                updates.extend(
+                    [
+                        "onboarding_completed = 0",
+                        "onboarding_step = 0",
+                        "kyc_rejection_reason = ''",
+                    ]
+                )
 
         if updates:
             params.append(user_id)
@@ -591,19 +733,30 @@ def update_admin_user_status(
                 details={
                     "accountStatus": payload.account_status,
                     "kycStatus": payload.kyc_status,
+                    **(
+                        {"rejectionReason": rejection_reason}
+                        if payload.kyc_status in {"rejected", "action_required", "reverification_required"}
+                        else {}
+                    ),
                 },
             )
 
+        if payload.kyc_status == "approved" and config.is_dedicated_dva_enabled():
+            provision_user_dva(conn, user_id=user_id, raise_on_error=False)
+
         updated_row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        if payload.kyc_status in {"approved", "rejected"}:
+        if payload.kyc_status in {"approved", "rejected", "action_required", "reverification_required"}:
             dispatch_event_email(
                 conn,
                 user_id=user_id,
                 event_type="verification_result",
-                event_key=f"kyc_result:{user_id}:{payload.kyc_status}",
+                event_key=f"kyc_result:{user_id}:{payload.kyc_status}:{now_iso}",
                 details={
                     "kycStatus": payload.kyc_status,
-                    "maskedAccountNumber": mask_account_number(updated_row["account_number"]),
+                    "maskedAccountNumber": mask_account_number(
+                        updated_row["account_number"] or config.PAYSTACK_SHARED_ACCOUNT_NUMBER
+                    ),
+                    "rejectionReason": updated_row["kyc_rejection_reason"] or "",
                 },
                 is_mandatory=True,
             )
@@ -643,17 +796,7 @@ def initiate_admin_salary_payin(
                 detail=f"User is not eligible for salary pay-in: {reason}",
             )
 
-        settings = _load_platform_settings(conn)
-        if payload.amount < settings["minSalaryPayinNgn"]:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=f"Minimum salary pay-in is ₦{settings['minSalaryPayinNgn']:,.0f}.",
-            )
-        if payload.amount > settings["maxSalaryPayinNgn"]:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=f"Maximum salary pay-in is ₦{settings['maxSalaryPayinNgn']:,.0f}.",
-            )
+        validate_salary_payin_amount(conn, float(payload.amount))
 
         salary_row = conn.execute(
             "SELECT * FROM salary_profiles WHERE user_id = ?", (user_id,)
@@ -671,6 +814,11 @@ def initiate_admin_salary_payin(
             initiated_by_admin_id=admin_user["id"],
             is_test_payin=True,
         )
+        execution["employeeName"] = (
+            f"{user_row['first_name']} {user_row['last_name']}".strip()
+        )
+        execution["employeeEmail"] = user_row["email"]
+        execution["transactionReference"] = f"{execution['payId']}-00"
 
         _record_audit_log(
             conn,
@@ -843,6 +991,222 @@ def retry_admin_transaction(
             )
 
         next_retry_count = int(txn["retry_count"] or 0) + 1
+        use_live_provider = (
+            (not txn["is_test"])
+            and txn["type"] == "beneficiary"
+            and config.is_paystack_transfers_enabled()
+        )
+
+        if use_live_provider:
+            if txn["status"] == "Pending" and (txn["transfer_code"] or txn["provider_ref"]):
+                lookup_ref = (txn["provider_ref"] or "").strip() or (txn["transfer_code"] or "").strip()
+                remote_data = verify_transfer_remote(lookup_ref)
+                remote_status = str(remote_data.get("status") or "pending").strip().lower()
+                if remote_status == "success":
+                    apply_transfer_settlement_result(
+                        conn,
+                        txn_row=txn,
+                        outcome="Success",
+                        transfer_code=str(remote_data.get("transfer_code") or ""),
+                        provider_ref=str(remote_data.get("reference") or lookup_ref),
+                    )
+                    conn.execute(
+                        "UPDATE transactions SET retry_count = ?, last_retry_at = ? WHERE id = ?",
+                        (next_retry_count, now_iso, transaction_id),
+                    )
+                    _record_audit_log(
+                        conn,
+                        admin_user=admin_user,
+                        action="TRANSACTION_RECONCILED",
+                        target_type="transaction",
+                        target_id=transaction_id,
+                        summary=f"Verified Paystack settlement for {txn['reference']} (Success).",
+                        details={"reference": txn["reference"], "providerStatus": remote_status},
+                    )
+                elif remote_status in {"failed", "reversed"}:
+                    apply_transfer_settlement_result(
+                        conn,
+                        txn_row=txn,
+                        outcome="Reversed" if remote_status == "reversed" else "Failed",
+                        reason=str(remote_data.get("reason") or remote_data.get("gateway_response") or ""),
+                        transfer_code=str(remote_data.get("transfer_code") or ""),
+                    )
+                    conn.execute(
+                        "UPDATE transactions SET retry_count = ?, last_retry_at = ? WHERE id = ?",
+                        (next_retry_count, now_iso, transaction_id),
+                    )
+                    _record_audit_log(
+                        conn,
+                        admin_user=admin_user,
+                        action="TRANSACTION_REVERSED_FROM_PROVIDER",
+                        target_type="transaction",
+                        target_id=transaction_id,
+                        summary=f"Paystack reported {remote_status} for {txn['reference']}; funds refunded to user balance.",
+                        details={"reference": txn["reference"], "providerStatus": remote_status},
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE transactions SET retry_count = ?, last_retry_at = ? WHERE id = ?",
+                        (next_retry_count, now_iso, transaction_id),
+                    )
+                    _record_audit_log(
+                        conn,
+                        admin_user=admin_user,
+                        action="TRANSACTION_VERIFIED_PENDING",
+                        target_type="transaction",
+                        target_id=transaction_id,
+                        summary=f"Checked Paystack for {txn['reference']}; status remains {remote_status}.",
+                        details={"reference": txn["reference"], "providerStatus": remote_status},
+                    )
+                updated = conn.execute(
+                    "SELECT * FROM transactions WHERE id = ?", (transaction_id,)
+                ).fetchone()
+                return {"transaction": serialize_transaction(updated)}
+
+            # Re-initiate Failed beneficiary payout with Paystack Transfers
+            ben = conn.execute(
+                "SELECT * FROM beneficiaries WHERE id = ? AND user_id = ?",
+                (txn["beneficiary_id"], txn["user_id"]),
+            ).fetchone()
+            if not ben or ben["status"] != "active":
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Target beneficiary is missing or paused and cannot be retried.",
+                )
+            amount = float(txn["amount"])
+            fee_amount = float(txn["fee_amount"] or 0.0)
+            total_needed = round(amount + fee_amount, 2)
+            salary_row = conn.execute(
+                "SELECT salary_balance FROM salary_profiles WHERE user_id = ?",
+                (txn["user_id"],),
+            ).fetchone()
+            available_balance = float(salary_row["salary_balance"]) if salary_row else 0.0
+            if available_balance < total_needed:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=f"User salary balance (₦{available_balance:,.2f}) is insufficient to retry ₦{total_needed:,.2f}.",
+                )
+
+            retry_ref = f"{txn['reference']}-R{next_retry_count}"
+            dispatch_res = initiate_beneficiary_transfer(
+                conn,
+                beneficiary_row=ben,
+                amount_ngn=amount,
+                reference=retry_ref,
+                reason=ben["narration"] or f"PaySplit retry ({txn['reference']})",
+            )
+            if not dispatch_res.get("ok"):
+                err_msg = dispatch_res.get("failureReason") or "Paystack rejected transfer retry."
+                conn.execute(
+                    """
+                    UPDATE transactions
+                    SET failure_reason = ?, retry_count = ?, last_retry_at = ?
+                    WHERE id = ?
+                    """,
+                    (err_msg, next_retry_count, now_iso, transaction_id),
+                )
+                _record_audit_log(
+                    conn,
+                    admin_user=admin_user,
+                    action="TRANSACTION_RETRY_FAILED",
+                    target_type="transaction",
+                    target_id=transaction_id,
+                    summary=f"Retry #{next_retry_count} rejected by Paystack for {txn['reference']}: {err_msg}",
+                )
+                conn.commit()
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=err_msg)
+
+            next_status = dispatch_res.get("status") or "Pending"
+            conn.execute(
+                "UPDATE salary_profiles SET salary_balance = salary_balance - ?, updated_at = ? WHERE user_id = ?",
+                (total_needed, now_iso, txn["user_id"]),
+            )
+            if next_status == "Success":
+                conn.execute(
+                    "UPDATE beneficiaries SET total_allocated = total_allocated + ?, updated_at = ? WHERE id = ?",
+                    (amount, now_iso, ben["id"]),
+                )
+            conn.execute(
+                """
+                UPDATE transactions
+                SET status = ?,
+                    failure_reason = '',
+                    retry_count = ?,
+                    last_retry_at = ?,
+                    provider_ref = ?,
+                    transfer_code = ?,
+                    transfer_recipient_code = ?
+                WHERE id = ?
+                """,
+                (
+                    next_status,
+                    next_retry_count,
+                    now_iso,
+                    dispatch_res.get("providerRef") or retry_ref,
+                    dispatch_res.get("transferCode") or "",
+                    dispatch_res.get("recipientCode") or "",
+                    transaction_id,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE split_execution_items
+                SET status = ?, allocated_amount = ?, reason = ''
+                WHERE transaction_id = ?
+                """,
+                (
+                    "Success" if next_status == "Success" else "Pending Settlement",
+                    amount,
+                    transaction_id,
+                ),
+            )
+            if txn["execution_id"]:
+                recalculate_execution_status(conn, int(txn["execution_id"]), refund_amount=-total_needed)
+            record_balanced_journal(
+                conn,
+                journal_ref=retry_ref,
+                user_id=txn["user_id"],
+                transaction_id=transaction_id,
+                execution_id=txn["execution_id"],
+                debit_account_type="salary_account",
+                debit_account_id=txn["user_id"],
+                credit_account_type="external_payout",
+                credit_account_id=ben["id"],
+                amount=amount,
+                description=f"Provider retry #{next_retry_count} for {txn['reference']}",
+                is_test=False,
+                created_at=now_iso,
+            )
+            if fee_amount > 0:
+                record_balanced_journal(
+                    conn,
+                    journal_ref=f"{retry_ref}-FEE",
+                    user_id=txn["user_id"],
+                    transaction_id=transaction_id,
+                    execution_id=txn["execution_id"],
+                    debit_account_type="salary_account",
+                    debit_account_id=txn["user_id"],
+                    credit_account_type="platform_fees",
+                    credit_account_id="paysplit_fees",
+                    amount=fee_amount,
+                    description=f"External transfer fee for retry #{next_retry_count} ({txn['reference']})",
+                    is_test=False,
+                    created_at=now_iso,
+                )
+            _record_audit_log(
+                conn,
+                admin_user=admin_user,
+                action="TRANSACTION_RETRIED_PROVIDER",
+                target_type="transaction",
+                target_id=transaction_id,
+                summary=f"Dispatched Paystack retry #{next_retry_count} for {txn['reference']} ({next_status}).",
+                details={"retryReference": retry_ref, "status": next_status},
+            )
+            updated = conn.execute(
+                "SELECT * FROM transactions WHERE id = ?", (transaction_id,)
+            ).fetchone()
+            return {"transaction": serialize_transaction(updated)}
+
         conn.execute(
             """
             UPDATE transactions

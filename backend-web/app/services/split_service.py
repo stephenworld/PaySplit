@@ -1,9 +1,16 @@
 import secrets
 import sqlite3
 
-from ..helpers import compute_rule_amount, format_display_timestamp, utc_now
+from .. import config
+from ..helpers import (
+    compute_rule_amount,
+    format_display_timestamp,
+    get_platform_limits,
+    utc_now,
+)
 from .email_service import dispatch_event_email
 from .ledger_service import record_balanced_journal
+from .paystack_service import initiate_beneficiary_transfer
 
 
 def serialize_execution(row: sqlite3.Row | dict, items: list[dict] | None = None, user_row: sqlite3.Row | dict | None = None) -> dict:
@@ -81,24 +88,36 @@ def _process_active_rules(
 
     is_test_flag = 1 if is_test_payin else 0
     remaining = round(float(available_amount), 2)
+    transfer_fee = round(get_platform_limits(conn)["transferFeeNgn"], 2)
     wallets_total = 0.0
     beneficiaries_total = 0.0
     success_count = 0
+    pending_count = 0
     skipped_count = 0
     item_rows: list[dict] = []
 
     for idx, rule in enumerate(active_rules, start=1):
         requested = compute_rule_amount(rule, base_amount)
+        rule_fee = (
+            transfer_fee
+            if rule["destination_type"] == "beneficiary" and transfer_fee > 0
+            else 0.0
+        )
+        total_required = round(requested + rule_fee, 2)
         available_before = remaining
         ref = f"{pay_id}-{idx:02d}"
 
-        if requested <= 0 or requested > remaining:
+        if requested <= 0 or total_required > remaining:
             skipped_count += 1
-            reason = (
-                "Allocation amount must be positive."
-                if requested <= 0
-                else f"Requested ₦{requested:,.2f} exceeds remaining ₦{remaining:,.2f}."
-            )
+            if requested <= 0:
+                reason = "Allocation amount must be positive."
+            elif rule_fee > 0:
+                reason = (
+                    f"Requested ₦{requested:,.2f} + ₦{rule_fee:,.2f} fee "
+                    f"exceeds remaining ₦{remaining:,.2f}."
+                )
+            else:
+                reason = f"Requested ₦{requested:,.2f} exceeds remaining ₦{remaining:,.2f}."
             item_cursor = conn.execute(
                 """
                 INSERT INTO split_execution_items (
@@ -259,21 +278,115 @@ def _process_active_rules(
                 item_rows.append(serialize_execution_item(item))
                 continue
 
-            conn.execute(
-                """
-                UPDATE beneficiaries
-                SET total_allocated = total_allocated + ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (requested, now_iso, ben["id"]),
+            use_live_transfers = (
+                (not is_test_payin) and config.is_paystack_transfers_enabled()
             )
+            transfer_code = ""
+            recipient_code = ben["paystack_recipient_code"] if "paystack_recipient_code" in ben.keys() else ""
+            provider_ref = f"PRV-{ref}"
+            txn_status = "Success"
+            item_status = "Success"
+            failure_reason = ""
+
+            if use_live_transfers:
+                dispatch_res = initiate_beneficiary_transfer(
+                    conn,
+                    beneficiary_row=ben,
+                    amount_ngn=requested,
+                    reference=ref,
+                    reason=ben["narration"] or f"PaySplit: {rule['name']}",
+                )
+                transfer_code = dispatch_res.get("transferCode") or ""
+                recipient_code = dispatch_res.get("recipientCode") or recipient_code
+                provider_ref = dispatch_res.get("providerRef") or ref
+                if not dispatch_res.get("ok"):
+                    txn_status = "Failed"
+                    item_status = "Failed — Provider Rejected"
+                    failure_reason = dispatch_res.get("failureReason") or "Transfer rejected by Paystack."
+                    txn_cursor = conn.execute(
+                        """
+                        INSERT INTO transactions (
+                            user_id, reference, destination, recipient_label, destination_type,
+                            type, direction, category, status, amount, beneficiary_id, execution_id,
+                            is_test, provider_ref, transfer_code, transfer_recipient_code, failure_reason,
+                            fee_amount, created_at
+                        )
+                        VALUES (?, ?, ?, ?, 'Beneficiary', 'beneficiary', 'outflow', ?, 'Failed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            user_id,
+                            ref,
+                            f"Transfer to {ben['name']}",
+                            ben["name"],
+                            ben["category"],
+                            requested,
+                            ben["id"],
+                            execution_id,
+                            is_test_flag,
+                            provider_ref,
+                            transfer_code,
+                            recipient_code,
+                            failure_reason,
+                            rule_fee,
+                            now_iso,
+                        ),
+                    )
+                    txn_id = txn_cursor.lastrowid
+                    skipped_count += 1
+                    item_cursor = conn.execute(
+                        """
+                        INSERT INTO split_execution_items (
+                            execution_id, rule_id, rule_name, destination_type, destination_label,
+                            method, value, priority, requested_amount, allocated_amount,
+                            available_before, status, reason, transaction_id, created_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            execution_id,
+                            rule["id"],
+                            rule["name"],
+                            rule["destination_type"],
+                            rule["destination_label"],
+                            rule["method"],
+                            float(rule["value"]),
+                            rule["priority"],
+                            requested,
+                            available_before,
+                            item_status,
+                            failure_reason,
+                            txn_id,
+                            now_iso,
+                        ),
+                    )
+                    item = conn.execute(
+                        "SELECT * FROM split_execution_items WHERE id = ?",
+                        (item_cursor.lastrowid,),
+                    ).fetchone()
+                    item_rows.append(serialize_execution_item(item))
+                    continue
+
+                if dispatch_res.get("status") == "Pending":
+                    txn_status = "Pending"
+                    item_status = "Pending Settlement"
+
+            if txn_status == "Success":
+                conn.execute(
+                    """
+                    UPDATE beneficiaries
+                    SET total_allocated = total_allocated + ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (requested, now_iso, ben["id"]),
+                )
             txn_cursor = conn.execute(
                 """
                 INSERT INTO transactions (
                     user_id, reference, destination, recipient_label, destination_type,
-                    type, direction, category, status, amount, beneficiary_id, execution_id, is_test, provider_ref, created_at
+                    type, direction, category, status, amount, beneficiary_id, execution_id,
+                    is_test, provider_ref, transfer_code, transfer_recipient_code, fee_amount, created_at
                 )
-                VALUES (?, ?, ?, ?, 'Beneficiary', 'beneficiary', 'outflow', ?, 'Success', ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, 'Beneficiary', 'beneficiary', 'outflow', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     user_id,
@@ -281,11 +394,15 @@ def _process_active_rules(
                     f"Transfer to {ben['name']}",
                     ben["name"],
                     ben["category"],
+                    txn_status,
                     requested,
                     ben["id"],
                     execution_id,
                     is_test_flag,
-                    f"PRV-{ref}",
+                    provider_ref,
+                    transfer_code,
+                    recipient_code,
+                    rule_fee,
                     now_iso,
                 ),
             )
@@ -305,7 +422,62 @@ def _process_active_rules(
                 is_test=is_test_payin,
                 created_at=now_iso,
             )
+            if rule_fee > 0:
+                record_balanced_journal(
+                    conn,
+                    journal_ref=f"{ref}-FEE",
+                    user_id=user_id,
+                    transaction_id=txn_id,
+                    execution_id=execution_id,
+                    debit_account_type="salary_account",
+                    debit_account_id=user_id,
+                    credit_account_type="platform_fees",
+                    credit_account_id="paysplit_fees",
+                    amount=rule_fee,
+                    description=f"External transfer fee for {ben['name']}",
+                    is_test=is_test_payin,
+                    created_at=now_iso,
+                )
             beneficiaries_total = round(beneficiaries_total + requested, 2)
+
+            deducted = round(requested + rule_fee, 2)
+            remaining = round(remaining - deducted, 2)
+            if txn_status == "Pending":
+                pending_count += 1
+            else:
+                success_count += 1
+            item_cursor = conn.execute(
+                """
+                INSERT INTO split_execution_items (
+                    execution_id, rule_id, rule_name, destination_type, destination_label,
+                    method, value, priority, requested_amount, allocated_amount,
+                    available_before, status, transaction_id, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    execution_id,
+                    rule["id"],
+                    rule["name"],
+                    rule["destination_type"],
+                    rule["destination_label"],
+                    rule["method"],
+                    float(rule["value"]),
+                    rule["priority"],
+                    requested,
+                    requested,
+                    available_before,
+                    item_status,
+                    txn_id,
+                    now_iso,
+                ),
+            )
+            item = conn.execute(
+                "SELECT * FROM split_execution_items WHERE id = ?",
+                (item_cursor.lastrowid,),
+            ).fetchone()
+            item_rows.append(serialize_execution_item(item))
+            continue
 
         remaining = round(remaining - requested, 2)
         success_count += 1
@@ -340,9 +512,11 @@ def _process_active_rules(
         ).fetchone()
         item_rows.append(serialize_execution_item(item))
 
-    if not active_rules or skipped_count == 0:
+    if not active_rules or (skipped_count == 0 and pending_count == 0):
         final_status = "Completed"
-    elif success_count > 0:
+    elif pending_count > 0 and skipped_count == 0:
+        final_status = "Processing"
+    elif success_count > 0 or pending_count > 0:
         final_status = "Partially Completed"
     else:
         final_status = "Failed"
@@ -359,6 +533,68 @@ def _process_active_rules(
         (wallets_total, beneficiaries_total, remaining, final_status, execution_id),
     )
     return wallets_total, beneficiaries_total, remaining, final_status, item_rows
+
+
+def recalculate_execution_status(
+    conn: sqlite3.Connection,
+    execution_id: int,
+    *,
+    refund_amount: float = 0.0,
+) -> str:
+    """Recompute split_executions totals and status after async transfer webhook/retry."""
+    items = conn.execute(
+        "SELECT destination_type, status, allocated_amount FROM split_execution_items WHERE execution_id = ?",
+        (execution_id,),
+    ).fetchall()
+    ex = conn.execute(
+        "SELECT remaining_amount, allocated_wallets_total, allocated_beneficiaries_total FROM split_executions WHERE id = ?",
+        (execution_id,),
+    ).fetchone()
+    if not ex:
+        return "Completed"
+
+    wallets_total = round(
+        sum(
+            float(i["allocated_amount"])
+            for i in items
+            if i["destination_type"] == "wallet" and i["status"] == "Success"
+        ),
+        2,
+    )
+    beneficiaries_total = round(
+        sum(
+            float(i["allocated_amount"])
+            for i in items
+            if i["destination_type"] == "beneficiary" and i["status"] in {"Success", "Pending Settlement"}
+        ),
+        2,
+    )
+    success_count = sum(1 for i in items if i["status"] == "Success")
+    pending_count = sum(1 for i in items if i["status"] == "Pending Settlement")
+    failed_count = sum(1 for i in items if i["status"].startswith(("Skipped", "Failed")))
+
+    if not items or (failed_count == 0 and pending_count == 0):
+        next_status = "Completed"
+    elif pending_count > 0 and failed_count == 0:
+        next_status = "Processing"
+    elif success_count > 0 or pending_count > 0:
+        next_status = "Partially Completed"
+    else:
+        next_status = "Failed"
+
+    next_remaining = round(float(ex["remaining_amount"]) + float(refund_amount or 0.0), 2)
+    conn.execute(
+        """
+        UPDATE split_executions
+        SET allocated_wallets_total = ?,
+            allocated_beneficiaries_total = ?,
+            remaining_amount = ?,
+            status = ?
+        WHERE id = ?
+        """,
+        (wallets_total, beneficiaries_total, next_remaining, next_status, execution_id),
+    )
+    return next_status
 
 
 def _dispatch_execution_emails(
@@ -401,7 +637,7 @@ def _dispatch_execution_emails(
                 },
                 preference_key="email-disbursement-receipt",
             )
-        else:
+        elif item["status"] != "Pending Settlement":
             dispatch_event_email(
                 conn,
                 user_id=user_id,

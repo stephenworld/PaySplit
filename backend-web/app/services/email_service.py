@@ -293,13 +293,15 @@ def render_event_email(
     elif event_type == "verification_result":
         kyc_status = str(details.get("kycStatus", "approved")).replace("_", " ").title()
         masked_acct = details.get("maskedAccountNumber") or "Pending"
+        rejection_reason = (details.get("rejectionReason") or "").strip()
         subject = f"PaySplit KYC Verification Update: {kyc_status}"
         heading = f"Identity verification: {kyc_status}"
-        summary = (
-            f"Your verification status is now {kyc_status}. Dedicated salary account: {masked_acct}."
-            if kyc_status.lower() == "approved"
-            else f"Your verification status is now {kyc_status}. Sign in to review your next step."
-        )
+        if kyc_status.lower() == "approved":
+            summary = f"Your verification status is now {kyc_status}. Dedicated salary account: {masked_acct}."
+        elif kyc_status.lower() in {"rejected", "action required", "reverification required"} and rejection_reason:
+            summary = f"Your verification requires attention ({kyc_status}): {rejection_reason}. Sign in to update and resubmit your details."
+        else:
+            summary = f"Your verification status is now {kyc_status}. Sign in to review your next step."
     elif event_type == "salary_received":
         amount = float(details.get("amount") or 0)
         source = details.get("sourceLabel") or "Employer"

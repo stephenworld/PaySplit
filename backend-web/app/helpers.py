@@ -1,8 +1,9 @@
 import calendar
 from datetime import datetime, timedelta, timezone
+import math
 import secrets
 import sqlite3
-from fastapi import HTTPException
+from fastapi import HTTPException, status
 
 from . import config
 from .database import DEFAULT_NOTIFICATION_PREFS
@@ -58,7 +59,7 @@ def format_short_date(iso_str: str) -> str:
 
 def mask_account_number(account_number: str) -> str:
     if not account_number:
-        return "Pending KYC"
+        return "Shared Paystack"
     if len(account_number) <= 4:
         return account_number
     return f"*****{account_number[-4:]}"
@@ -97,13 +98,33 @@ def serialize_user(row: sqlite3.Row | dict) -> dict:
     if onboarding_completed and raw_kyc == "not_started":
         raw_kyc = "approved"
     if onboarding_completed or raw_kyc in ("approved", "pending_review"):
-        kyc_step = 2
+        derived_step = 2
+    elif raw_kyc in ("rejected", "action_required", "reverification_required"):
+        derived_step = 1
     elif raw_kyc == "in_progress":
-        kyc_step = 2 if data.get("kyc_id_last4") else 1
+        derived_step = 2 if data.get("kyc_id_last4") else 1
     elif (data.get("phone") or "").strip():
-        kyc_step = 1
+        derived_step = 1
     else:
-        kyc_step = 0
+        derived_step = 0
+    stored_step = int(data.get("onboarding_step") or 0)
+    kyc_step = (
+        max(stored_step, derived_step)
+        if raw_kyc not in ("rejected", "action_required", "reverification_required")
+        else 1
+    )
+    is_dedicated = config.is_dedicated_dva_enabled()
+    personal_account = (data.get("account_number") or "").strip()
+    personal_bank = (data.get("bank_name") or "").strip()
+    stored_account_number = personal_account or (
+        "" if is_dedicated else config.PAYSTACK_SHARED_ACCOUNT_NUMBER
+    )
+    stored_bank_name = personal_bank or (
+        "" if is_dedicated else config.PAYSTACK_SHARED_BANK_NAME
+    )
+    raw_dva_status = (data.get("dva_status") or "").strip() or (
+        "active" if personal_account else "not_created"
+    )
     return {
         "id": data["id"],
         "firstName": first,
@@ -115,15 +136,27 @@ def serialize_user(row: sqlite3.Row | dict) -> dict:
         "role": data.get("role") or "user",
         "accountStatus": data.get("account_status") or "active",
         "kycStatus": raw_kyc,
-        "kycStep": kyc_step,
+        "kycStep": min(2, max(0, kyc_step)),
         "kycIdLast4": data.get("kyc_id_last4") or "",
         "kycLegalName": data.get("kyc_legal_name") or "",
+        "kycDob": data.get("kyc_dob") or "",
+        "kycAddress": data.get("kyc_address") or "",
+        "kycRejectionReason": data.get("kyc_rejection_reason") or "",
+        "kycSubmittedAt": data.get("kyc_submitted_at") or "",
+        "kycProvider": data.get("kyc_provider") or "local",
+        "kycProviderRef": data.get("kyc_provider_ref") or "",
+        "livenessConfidence": data.get("liveness_confidence"),
         "accountId": data["account_id"],
         "tier": data["tier"],
         "memberSince": data["member_since"],
-        "accountNumber": data["account_number"],
-        "maskedAccountNumber": mask_account_number(data["account_number"]),
-        "bankName": data["bank_name"],
+        "accountNumber": stored_account_number,
+        "maskedAccountNumber": mask_account_number(stored_account_number),
+        "bankName": stored_bank_name,
+        "dvaStatus": raw_dva_status,
+        "dvaAccountName": data.get("dva_account_name") or "",
+        "dvaBankSlug": data.get("dva_bank_slug") or "",
+        "dvaFailureReason": data.get("dva_failure_reason") or "",
+        "paystackCustomerCode": data.get("paystack_customer_code") or "",
         "avatarUrl": data["avatar_url"],
         "avatarInitials": initials,
         "hasPassword": bool(data.get("has_password", 0)),
@@ -132,6 +165,22 @@ def serialize_user(row: sqlite3.Row | dict) -> dict:
         "country": data["country"],
         "kycRegion": data["kyc_region"],
         "kycMethod": data["kyc_method"],
+    }
+
+
+def serialize_kyc_document(row: sqlite3.Row | dict | None) -> dict | None:
+    if not row:
+        return None
+    data = dict(row)
+    return {
+        "id": data["id"],
+        "userId": data["user_id"],
+        "method": data["method"],
+        "fileName": data["file_name"],
+        "contentType": data["content_type"],
+        "fileSize": int(data["file_size"]),
+        "status": data["status"],
+        "uploadedAt": format_display_timestamp(data["created_at"]),
     }
 
 
@@ -161,11 +210,13 @@ def serialize_beneficiary(row: sqlite3.Row | dict) -> dict:
     return {
         "id": data["id"],
         "name": data["name"],
+        "bankCode": data.get("bank_code") or "",
         "bankName": data["bank_name"],
         "accountNumber": data["account_number"],
         "category": data["category"],
         "narration": data["narration"],
         "status": data["status"],
+        "paystackRecipientCode": data.get("paystack_recipient_code") or "",
         "totalAllocated": float(data["total_allocated"]),
         "nextSplit": data["next_split"] or "Pending schedule",
         "lastModified": format_short_date(data["updated_at"]),
@@ -208,9 +259,12 @@ def serialize_transaction(row: sqlite3.Row | dict) -> dict:
         "executionId": data.get("execution_id"),
         "isTest": bool(data.get("is_test", 0)),
         "providerRef": data.get("provider_ref") or "",
+        "transferCode": data.get("transfer_code") or "",
+        "transferRecipientCode": data.get("transfer_recipient_code") or "",
         "failureReason": data.get("failure_reason") or "",
         "retryCount": int(data.get("retry_count") or 0),
         "lastRetryAt": data.get("last_retry_at"),
+        "feeAmount": float(data.get("fee_amount") or 0.0),
         "date": format_display_timestamp(data["created_at"]),
         "timestamp": format_long_timestamp(data["created_at"]),
         "createdAt": data["created_at"],
@@ -346,11 +400,44 @@ def consume_otp(
     return True
 
 
+def get_platform_limits(conn: sqlite3.Connection) -> dict:
+    row = conn.execute("SELECT * FROM platform_settings WHERE id = 1").fetchone()
+    if not row:
+        return {
+            "transferFeeNgn": 0.0,
+            "minSalaryPayinNgn": 1000.0,
+            "maxSalaryPayinNgn": 50000000.0,
+            "requireKycForSplits": True,
+        }
+    return {
+        "transferFeeNgn": float(row["transfer_fee_ngn"] or 0.0),
+        "minSalaryPayinNgn": float(row["min_salary_payin_ngn"] or 1000.0),
+        "maxSalaryPayinNgn": float(row["max_salary_payin_ngn"] or 50000000.0),
+        "requireKycForSplits": bool(row["require_kyc_for_splits"]),
+    }
+
+
+def validate_salary_payin_amount(conn: sqlite3.Connection, amount: float) -> None:
+    limits = get_platform_limits(conn)
+    numeric = float(amount)
+    if numeric < limits["minSalaryPayinNgn"]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Minimum salary pay-in is ₦{limits['minSalaryPayinNgn']:,.0f}.",
+        )
+    if numeric > limits["maxSalaryPayinNgn"]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Maximum salary pay-in is ₦{limits['maxSalaryPayinNgn']:,.0f}.",
+        )
+
+
 def compute_rule_amount(rule: dict | sqlite3.Row, monthly_salary: float) -> float:
     val = float(rule["value"])
     if rule["method"] == "percentage":
-        return round((monthly_salary * val) / 100.0, 2)
-    return val
+        raw_kobo = ((float(monthly_salary) * val) / 100.0) * 100.0
+        return math.floor(raw_kobo + 1e-9) / 100.0
+    return round(val, 2)
 
 
 def parse_payday_day(expected_payday: str) -> int | None:
@@ -382,15 +469,3 @@ def compute_next_expected_date(expected_payday: str, now: datetime | None = None
             day=min(day, last_day_next_month),
         )
     return candidate.strftime("%b %d, %Y")
-
-
-def generate_account_number(conn: sqlite3.Connection) -> str:
-    for _ in range(10):
-        candidate = f"10{secrets.randbelow(10**8):08d}"
-        exists = conn.execute(
-            "SELECT 1 FROM users WHERE account_number = ?",
-            (candidate,),
-        ).fetchone()
-        if not exists:
-            return candidate
-    return f"10{secrets.randbelow(10**8):08d}"

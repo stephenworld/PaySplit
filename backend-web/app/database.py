@@ -10,13 +10,43 @@ from . import config
 
 DEFAULT_BANKS = [
     ("044", "Access Bank"),
-    ("057", "Zenith Bank PLC"),
-    ("058", "GTBank"),
-    ("101", "Providus Bank"),
-    ("033", "United Bank for Africa (UBA)"),
+    ("063", "Access Bank (Diamond)"),
+    ("565", "Carbon"),
+    ("023", "Citibank Nigeria"),
+    ("050", "Ecobank Nigeria"),
+    ("50263", "FairMoney Microfinance Bank"),
+    ("070", "Fidelity Bank"),
     ("011", "First Bank of Nigeria"),
-    ("035", "Wema Bank"),
     ("214", "First City Monument Bank (FCMB)"),
+    ("00103", "Globus Bank"),
+    ("058", "GTBank"),
+    ("030", "Heritage Bank"),
+    ("301", "Jaiz Bank"),
+    ("082", "Keystone Bank"),
+    ("50211", "Kuda Bank"),
+    ("303", "Lotus Bank"),
+    ("50515", "Moniepoint MFB"),
+    ("999992", "OPay Digital Services (OPay)"),
+    ("107", "Optimus Bank"),
+    ("999991", "PalmPay"),
+    ("104", "Parallex Bank"),
+    ("076", "Polaris Bank"),
+    ("105", "PremiumTrust Bank"),
+    ("101", "Providus Bank"),
+    ("50746", "Rubies MFB"),
+    ("51310", "Sparkle Microfinance Bank"),
+    ("221", "Stanbic IBTC Bank"),
+    ("068", "Standard Chartered Bank"),
+    ("232", "Sterling Bank"),
+    ("100", "Suntrust Bank"),
+    ("302", "TAJ Bank"),
+    ("102", "Titan Bank"),
+    ("032", "Union Bank of Nigeria"),
+    ("033", "United Bank for Africa (UBA)"),
+    ("215", "Unity Bank"),
+    ("566", "VFD Microfinance Bank"),
+    ("035", "Wema Bank"),
+    ("057", "Zenith Bank PLC"),
 ]
 
 DEFAULT_BANK_DIRECTORY = [
@@ -28,6 +58,18 @@ DEFAULT_BANK_DIRECTORY = [
     ("Providus Bank", "4482019384", "Ikeja Electric Distribution (IKEDC)"),
     ("First Bank of Nigeria", "3094827165", "Amina Yusuf"),
     ("United Bank for Africa (UBA)", "2048193725", "Tunde Bakare"),
+    ("OPay Digital Services (OPay)", "8031234567", "Chinedu Okafor"),
+    ("PalmPay", "8123456789", "Ngozi Eze"),
+    ("Kuda Bank", "2001234567", "Damilola Ogunleye"),
+    ("Moniepoint MFB", "5501234567", "Emeka Nwosu"),
+    ("Stanbic IBTC Bank", "0011223344", "Babatunde Lawal"),
+    ("Fidelity Bank", "4011223344", "Zainab Musa"),
+    ("Sterling Bank", "0022334455", "Oluwaseun Adeyemi"),
+    ("Union Bank of Nigeria", "0033445566", "Kemi Balogun"),
+    ("Ecobank Nigeria", "0044556677", "Ibrahim Suleiman"),
+    ("Polaris Bank", "0055667788", "Chukwuma Obi"),
+    ("First City Monument Bank (FCMB)", "0066778899", "Grace Peters"),
+    ("Wema Bank", "0122334455", "Toluwanimi Bankole"),
 ]
 
 DEFAULT_NOTIFICATION_PREFS = [
@@ -170,7 +212,7 @@ def init_db() -> None:
                 tier TEXT NOT NULL DEFAULT 'Tier 1',
                 member_since TEXT NOT NULL,
                 account_number TEXT NOT NULL DEFAULT '',
-                bank_name TEXT NOT NULL DEFAULT 'Providus Bank / PaySplit',
+                bank_name TEXT NOT NULL DEFAULT '',
                 avatar_url TEXT NOT NULL DEFAULT '',
                 password_updated_at TEXT NOT NULL,
                 onboarding_completed INTEGER NOT NULL DEFAULT 0,
@@ -401,6 +443,22 @@ def init_db() -> None:
                 UNIQUE (user_id, scope, idempotency_key)
             );
 
+            CREATE TABLE IF NOT EXISTS paystack_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reference TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL,
+                amount REAL NOT NULL,
+                currency TEXT NOT NULL DEFAULT 'NGN',
+                status TEXT NOT NULL DEFAULT 'pending',
+                channel TEXT NOT NULL DEFAULT '',
+                execution_id INTEGER,
+                authorization_url TEXT NOT NULL DEFAULT '',
+                paid_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
+
             CREATE TABLE IF NOT EXISTS notification_email_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
@@ -421,6 +479,19 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS kyc_documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                method TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                content_type TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                data_base64 TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending_review',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
             """
         )
 
@@ -431,9 +502,30 @@ def init_db() -> None:
         _ensure_column(conn, "users", "kyc_legal_name", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "users", "kyc_dob", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "users", "kyc_address", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "onboarding_step", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "users", "kyc_rejection_reason", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "kyc_submitted_at", "TEXT")
         _ensure_column(conn, "users", "closed_at", "TEXT")
+        _ensure_column(conn, "users", "paystack_customer_code", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "dva_status", "TEXT NOT NULL DEFAULT 'not_created'")
+        _ensure_column(conn, "users", "dva_account_name", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "dva_bank_slug", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "dva_provider_id", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "dva_failure_reason", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "kyc_provider", "TEXT NOT NULL DEFAULT 'local'")
+        _ensure_column(conn, "users", "kyc_provider_ref", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "liveness_confidence", "REAL")
+        _ensure_column(conn, "users", "didit_session_id", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "didit_session_url", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "didit_session_status", "TEXT NOT NULL DEFAULT ''")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_users_didit_session_id ON users (didit_session_id)"
+        )
         conn.execute(
             "UPDATE users SET kyc_status = 'approved' WHERE onboarding_completed = 1 AND kyc_status = 'not_started'"
+        )
+        conn.execute(
+            "UPDATE users SET dva_status = 'active' WHERE account_number != '' AND dva_status = 'not_created'"
         )
 
         _ensure_column(conn, "transactions", "execution_id", "INTEGER")
@@ -442,6 +534,15 @@ def init_db() -> None:
         _ensure_column(conn, "transactions", "failure_reason", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "transactions", "retry_count", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "transactions", "last_retry_at", "TEXT")
+        _ensure_column(conn, "transactions", "fee_amount", "REAL NOT NULL DEFAULT 0")
+        _ensure_column(conn, "transactions", "transfer_code", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "transactions", "transfer_recipient_code", "TEXT NOT NULL DEFAULT ''")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_transactions_transfer_code ON transactions (transfer_code)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_transactions_provider_ref ON transactions (provider_ref)"
+        )
         _ensure_column(
             conn,
             "split_executions",
@@ -449,6 +550,11 @@ def init_db() -> None:
             "TEXT NOT NULL DEFAULT 'automatic'",
         )
         _ensure_column(conn, "wallets", "description", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "beneficiaries", "bank_code", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "beneficiaries", "paystack_recipient_code", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "salary_profiles", "payment_bank_code", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "salary_profiles", "payment_account_number", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "salary_profiles", "payment_account_name", "TEXT NOT NULL DEFAULT ''")
 
         # Deduplicate any pre-existing multi-rule rows before enforcing one rule per destination
         conn.execute(
