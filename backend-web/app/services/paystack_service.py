@@ -507,16 +507,17 @@ def _apply_assigned_dva(
         """,
         (acct_num, acct_name, bank_name, bank_slug, provider_id, user_id),
     )
-    conn.execute(
-        """
-        INSERT INTO notifications (user_id, message, action_label, action_path, created_at)
-        VALUES (?, ?, 'View Account', '/dashboard', ?)
-        """,
-        (
-            user_id,
-            f"Your dedicated PaySplit account ({acct_num} • {bank_name}) is active.",
-            now_iso,
-        ),
+    from .notifications_service import create_notification
+
+    create_notification(
+        conn,
+        user_id=user_id,
+        title="Dedicated Account Active",
+        event_type="kyc.updated",
+        message=f"Your dedicated PaySplit account ({acct_num} * {bank_name}) is active.",
+        action_label="View Account",
+        action_path="/dashboard",
+        created_at=now_iso,
     )
     return {
         "dvaStatus": "active",
@@ -673,12 +674,17 @@ def process_dva_webhook(conn: sqlite3.Connection, event_name: str, data: dict) -
             "UPDATE users SET dva_status = 'failed', dva_failure_reason = ? WHERE id = ?",
             (reason, user_id),
         )
-        conn.execute(
-            """
-            INSERT INTO notifications (user_id, message, action_label, action_path, created_at)
-            VALUES (?, ?, 'Retry Setup', '/dashboard', ?)
-            """,
-            (user_id, f"Receiving account setup failed: {reason}", now_iso),
+        from .notifications_service import create_notification
+
+        create_notification(
+            conn,
+            user_id=user_id,
+            title="Receiving Account Failed",
+            event_type="account.alert",
+            message=f"Receiving account setup failed: {reason}",
+            action_label="Retry Setup",
+            action_path="/dashboard",
+            created_at=now_iso,
         )
         return {"matched": True, "userId": user_id, "dvaStatus": "failed", "reason": reason}
 
@@ -990,16 +996,26 @@ def apply_transfer_settlement_result(
     )
     if txn.get("execution_id"):
         recalculate_execution_status(conn, int(txn["execution_id"]), refund_amount=refund_total)
-    conn.execute(
-        """
-        INSERT INTO notifications (user_id, message, action_label, action_path, created_at)
-        VALUES (?, ?, 'View Transaction', '/dashboard/transaction', ?)
-        """,
-        (
-            user_id,
-            f"Payout {txn['reference']} to {txn['recipient_label']} did not settle and ₦{refund_total:,.2f} was returned to your salary balance.",
-            now_iso,
-        ),
+    from .notifications_service import create_admin_notifications, create_notification
+
+    create_notification(
+        conn,
+        user_id=user_id,
+        title="Transfer Reversed / Failed",
+        event_type="account.alert",
+        message=f"Payout {txn['reference']} to {txn['recipient_label']} did not settle and ₦{refund_total:,.2f} was returned to your salary balance.",
+        action_label="View Transaction",
+        action_path="/dashboard/transactions",
+        created_at=now_iso,
+    )
+    create_admin_notifications(
+        conn,
+        title="Payout Settlement Alert",
+        event_type="account.alert",
+        message=f"Transfer {txn['reference']} settled as {outcome}; ₦{refund_total:,.2f} refunded.",
+        action_label="Open Ledger",
+        action_path="/admin/transactions",
+        created_at=now_iso,
     )
     dispatch_event_email(
         conn,
@@ -1054,4 +1070,4 @@ def process_transfer_webhook(conn: sqlite3.Connection, event_name: str, data: di
         transfer_code=transfer_code,
         provider_ref=ref,
     )
-    return {"matched": True, "event": event_name, **result}
+    return {"matched": True, "event": event_name, "userId": int(txn["user_id"]), **result}

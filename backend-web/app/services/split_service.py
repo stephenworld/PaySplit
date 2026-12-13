@@ -766,6 +766,39 @@ def execute_salary_split(
         (execution_id,),
     ).fetchone()
     serialized = serialize_execution(exec_row, items=item_rows)
+    from .notifications_service import create_admin_notifications, create_notification
+
+    if is_test_payin:
+        create_notification(
+            conn,
+            user_id=user_id,
+            title="Salary Paid",
+            event_type="salary.paid",
+            message=f"Salary pay-in of ₦{deposit_amount:,.2f} from {source_label} completed ({serialized['status']}).",
+            action_label="View Ledger",
+            action_path="/dashboard/transactions",
+            created_at=now_iso,
+        )
+    else:
+        create_notification(
+            conn,
+            user_id=user_id,
+            title="Deposit Received",
+            event_type="payment.received",
+            message=f"Deposit of ₦{deposit_amount:,.2f} from {source_label} credited and split ({serialized['status']}).",
+            action_label="View Activity",
+            action_path="/dashboard/transactions",
+            created_at=now_iso,
+        )
+        create_admin_notifications(
+            conn,
+            title="New User Deposit",
+            event_type="payment.received",
+            message=f"Customer #{user_id} received ₦{deposit_amount:,.2f} from {source_label} ({serialized['status']}).",
+            action_label="Inspect User",
+            action_path=f"/admin/users/{user_id}",
+            created_at=now_iso,
+        )
     _dispatch_execution_emails(
         conn,
         serialized,
@@ -822,5 +855,17 @@ def run_manual_split(conn: sqlite3.Connection, *, user_id: int) -> dict:
         (execution_id,),
     ).fetchone()
     serialized = serialize_execution(exec_row, items=item_rows)
+    from .notifications_service import create_notification
+
+    create_notification(
+        conn,
+        user_id=user_id,
+        title="Split Executed",
+        event_type="split.executed",
+        message=f"Manual split {pay_id} completed ({serialized['status']}): ₦{serialized['allocatedWalletsTotal']:,.0f} to wallets, ₦{serialized['allocatedBeneficiariesTotal']:,.0f} to beneficiaries.",
+        action_label="View Split Rules",
+        action_path="/dashboard/split-rules",
+        created_at=now_iso,
+    )
     _dispatch_execution_emails(conn, serialized, include_salary_received=False)
     return serialized
