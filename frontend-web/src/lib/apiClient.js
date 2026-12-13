@@ -53,7 +53,7 @@ export function createIdempotencyKey() {
   return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function buildUrl(path, query) {
+export function buildApiUrl(path, query) {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const url = new URL(`${API_BASE_URL}${normalizedPath}`);
   if (query) {
@@ -64,6 +64,11 @@ function buildUrl(path, query) {
     });
   }
   return url.toString();
+}
+
+export function handleUnauthorizedSession() {
+  setAuthToken(null);
+  unauthorizedHandler?.();
 }
 
 function extractErrorMessage(data, fallback) {
@@ -106,7 +111,7 @@ export async function apiRequest(
 
   let response;
   try {
-    response = await fetch(buildUrl(path, query), {
+    response = await fetch(buildApiUrl(path, query), {
       method,
       headers: requestHeaders,
       credentials: "include",
@@ -126,8 +131,7 @@ export async function apiRequest(
 
   if (!response.ok) {
     if (response.status === 401 && !skipAuthRedirect) {
-      setAuthToken(null);
-      unauthorizedHandler?.();
+      handleUnauthorizedSession();
     }
     const detail = extractErrorMessage(
       data,
@@ -141,7 +145,7 @@ export async function apiRequest(
 
 export async function apiFetchBlob(path) {
   const token = getAuthToken();
-  const response = await fetch(buildUrl(path), {
+  const response = await fetch(buildApiUrl(path), {
     method: "GET",
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     credentials: "include",
@@ -149,8 +153,7 @@ export async function apiFetchBlob(path) {
 
   if (!response.ok) {
     if (response.status === 401) {
-      setAuthToken(null);
-      unauthorizedHandler?.();
+      handleUnauthorizedSession();
     }
     throw new ApiError(`Failed to load file (${response.status})`, response.status);
   }
@@ -160,7 +163,7 @@ export async function apiFetchBlob(path) {
 
 export async function apiDownload(path, { query, filename } = {}) {
   const token = getAuthToken();
-  const response = await fetch(buildUrl(path, query), {
+  const response = await fetch(buildApiUrl(path, query), {
     method: "GET",
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     credentials: "include",
@@ -168,17 +171,20 @@ export async function apiDownload(path, { query, filename } = {}) {
 
   if (!response.ok) {
     if (response.status === 401) {
-      setAuthToken(null);
-      unauthorizedHandler?.();
+      handleUnauthorizedSession();
     }
     throw new ApiError(`Export failed (${response.status})`, response.status);
   }
+
+  const headerDisposition = response.headers.get("content-disposition") || "";
+  const match = headerDisposition.match(/filename="?([^";]+)"?/i);
+  const resolvedFilename = filename || match?.[1] || "paysplit-export.csv";
 
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = filename || "paysplit-export.csv";
+  link.download = resolvedFilename;
   document.body.appendChild(link);
   link.click();
   link.remove();
