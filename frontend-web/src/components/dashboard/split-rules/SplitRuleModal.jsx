@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Link } from "react-router";
+import CurrencyInput from "../../CurrencyInput";
 import Modal from "../../Modal";
 import { AuthAlert, AuthSubmitButton } from "../../auth/AuthFormFields";
 import {
   computeRuleMonthlyAmount,
   formatNaira,
 } from "../../../pages/dashboard/dashboardData";
+import { formatMoneyInput, parseMoneyInput } from "../../../utils/currency";
 
 const PRIORITIES = Array.from({ length: 10 }, (_, idx) => idx + 1);
 
@@ -63,11 +65,15 @@ export default function SplitRuleModal({
         : "";
   });
   const [method, setMethod] = useState(initialRule?.method ?? "fixed");
-  const [value, setValue] = useState(
-    initialRule?.value !== undefined && initialRule?.value !== ""
-      ? String(initialRule.value)
-      : "",
-  );
+  const [value, setValue] = useState(() => {
+    if (initialRule?.value === undefined || initialRule?.value === "") {
+      return "";
+    }
+    const initialMethod = initialRule?.method ?? "fixed";
+    return initialMethod === "fixed"
+      ? formatMoneyInput(initialRule.value)
+      : String(initialRule.value);
+  });
   const [reviewing, setReviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -126,7 +132,8 @@ export default function SplitRuleModal({
       return;
     }
 
-    const numericValue = Number(value);
+    const numericValue =
+      method === "fixed" ? parseMoneyInput(value) : Number(value);
     if (Number.isNaN(numericValue) || numericValue <= 0) {
       setError("Please enter a valid allocation value greater than zero.");
       return;
@@ -154,7 +161,8 @@ export default function SplitRuleModal({
   };
 
   const handleConfirmSave = async () => {
-    const numericValue = Number(value);
+    const numericValue =
+      method === "fixed" ? parseMoneyInput(value) : Number(value);
     setSubmitting(true);
     setError("");
     try {
@@ -241,7 +249,7 @@ export default function SplitRuleModal({
               <span className="font-semibold text-[#33A7F5]">
                 {method === "percentage"
                   ? `${Number(value)}% of confirmed salary`
-                  : formatNaira(Number(value), { decimals: 0 })}
+                  : formatNaira(parseMoneyInput(value), { decimals: 0 })}
               </span>
             </div>
             <div className="flex items-center justify-between gap-3">
@@ -500,6 +508,12 @@ export default function SplitRuleModal({
                 disabled={submitting}
                 onClick={() => {
                   setMethod(option.id);
+                  setValue((prev) => {
+                    if (!prev) return "";
+                    return option.id === "fixed"
+                      ? formatMoneyInput(prev)
+                      : String(parseMoneyInput(prev) || "");
+                  });
                   if (error) setError("");
                 }}
                 className={`rounded-lg px-3 py-1.5 text-xs transition cursor-pointer ${
@@ -513,20 +527,33 @@ export default function SplitRuleModal({
             ))}
           </div>
 
-          <input
-            id="split-rule-value"
-            type="number"
-            min="1"
-            step="any"
-            disabled={submitting}
-            value={value}
-            onChange={(e) => {
-              setValue(e.target.value);
-              if (error) setError("");
-            }}
-            placeholder={method === "fixed" ? "e.g ₦30,000" : "e.g 15%"}
-            className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
-          />
+          {method === "fixed" ? (
+            <CurrencyInput
+              id="split-rule-value"
+              disabled={submitting}
+              value={value}
+              onValueChange={(val) => {
+                setValue(val);
+                if (error) setError("");
+              }}
+              placeholder="e.g ₦30,000"
+            />
+          ) : (
+            <input
+              id="split-rule-value"
+              type="number"
+              min="1"
+              step="any"
+              disabled={submitting}
+              value={value}
+              onChange={(e) => {
+                setValue(e.target.value);
+                if (error) setError("");
+              }}
+              placeholder="e.g 15%"
+              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+            />
+          )}
         </div>
 
         <AuthSubmitButton

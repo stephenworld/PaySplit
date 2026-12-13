@@ -83,7 +83,8 @@ export function BeneficiaryTableSection({
       activeTab={statusFilter}
       onTabChange={setStatusFilter}
       tabsAriaLabel="Filter beneficiaries by status"
-      tableMinWidth="min-w-[720px]"
+      tableMinWidth="min-w-[820px]"
+      cellPaddingX="px-4 sm:px-5"
       rows={filtered}
       rowClassName={(item) => (item.status === "paused" ? "opacity-65" : "")}
       emptyTitle="No beneficiaries configured yet"
@@ -110,7 +111,7 @@ export function BeneficiaryTableSection({
         {
           key: "accountNumber",
           header: "Account Number",
-          cellClassName: "text-[#344054]",
+          cellClassName: "text-[#344054] whitespace-nowrap font-mono",
           render: (item) => maskAccountNumber(item.accountNumber),
         },
         {
@@ -121,20 +122,21 @@ export function BeneficiaryTableSection({
         {
           key: "nextSplit",
           header: "Next split",
-          cellClassName: "font-medium text-[#101828]",
+          cellClassName: "font-medium text-[#101828] whitespace-nowrap",
         },
         {
           key: "actions",
           header: "Action",
           align: "right",
+          cellClassName: "whitespace-nowrap",
           render: (item) => (
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
               <button
                 type="button"
                 onClick={() => onViewBeneficiary(item)}
                 aria-label={`View ${item.name}`}
                 title="View beneficiary"
-                className="rounded-lg p-1.5 text-[#475467] transition hover:bg-gray-100 hover:text-[#101828] cursor-pointer"
+                className="inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg text-[#475467] transition hover:bg-gray-100 hover:text-[#101828] cursor-pointer"
               >
                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
@@ -147,7 +149,7 @@ export function BeneficiaryTableSection({
                 onClick={() => onEditBeneficiary(item)}
                 aria-label={`Edit ${item.name}`}
                 title="Edit beneficiary"
-                className="rounded-lg p-1.5 text-[#475467] transition hover:bg-gray-100 hover:text-[#101828] cursor-pointer"
+                className="inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg text-[#475467] transition hover:bg-gray-100 hover:text-[#101828] cursor-pointer"
               >
                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
@@ -157,10 +159,29 @@ export function BeneficiaryTableSection({
 
               <button
                 type="button"
+                onClick={() => onToggleStatus?.(item.id)}
+                aria-label={`${item.status === "paused" ? "Resume" : "Pause"} ${item.name}`}
+                title={item.status === "paused" ? "Resume beneficiary" : "Pause beneficiary"}
+                className="inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg text-[#475467] transition hover:bg-gray-100 hover:text-[#101828] cursor-pointer"
+              >
+                {item.status === "paused" ? (
+                  <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                    <polygon points="6 4 20 12 6 20 6 4" strokeLinejoin="round" />
+                  </svg>
+                ) : (
+                  <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                    <rect x="6" y="4" width="4" height="16" rx="1" />
+                    <rect x="14" y="4" width="4" height="16" rx="1" />
+                  </svg>
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => onDeleteBeneficiary(item.id)}
                 aria-label={`Delete ${item.name}`}
                 title="Delete beneficiary"
-                className="rounded-lg p-1.5 text-[#F04438] transition hover:bg-red-50 cursor-pointer"
+                className="inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg text-[#F04438] transition hover:bg-red-50 cursor-pointer"
               >
                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3 6h18M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2m3 0v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6h14z" />
@@ -170,68 +191,6 @@ export function BeneficiaryTableSection({
           ),
         },
       ]}
-      renderMobileCard={(item) => {
-        const isPaused = item.status === "paused";
-        return (
-          <div
-            key={item.id}
-            className={`rounded-xl border border-[#EAECF0] p-4 ${
-              isPaused ? "opacity-70" : ""
-            }`}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <p className="truncate text-sm font-medium text-[#101828]">
-                    {item.name}
-                  </p>
-                  <TableStatusPill status={isPaused ? "Paused" : "Active"} />
-                </div>
-                <p className="mt-0.5 text-xs text-[#667085]">
-                  {item.bankName} &bull; {maskAccountNumber(item.accountNumber)}
-                </p>
-              </div>
-              <TableCategoryPill>{item.category}</TableCategoryPill>
-            </div>
-            <div className="mt-3 border-t border-[#F2F4F7] pt-3 text-xs">
-              <p className="text-[#667085]">
-                Next split: <strong className="text-[#101828]">{item.nextSplit}</strong>
-              </p>
-              <div className="mt-2.5 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => onViewBeneficiary(item)}
-                  className="min-h-11 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3 font-medium text-[#33A7F5] cursor-pointer"
-                >
-                  View
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onEditBeneficiary(item)}
-                  className="min-h-11 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3 font-medium text-[#344054] cursor-pointer"
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleStatus(item.id)}
-                  className="min-h-11 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3 font-medium text-[#344054] cursor-pointer"
-                >
-                  {isPaused ? "Resume" : "Pause"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDeleteBeneficiary(item.id)}
-                  className="min-h-11 rounded-xl border border-red-200 bg-red-50 px-3 font-medium text-[#F04438] cursor-pointer"
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      }}
-      footerSummary={`Showing ${filtered.length} of ${beneficiaries.length} beneficiaries`}
     />
   );
 }
@@ -387,7 +346,8 @@ export function BeneficiaryDetailView({
         <DataTable
           title="Transfer History"
           className="lg:col-span-8"
-          tableMinWidth="min-w-[600px]"
+          tableMinWidth="min-w-[780px]"
+          cellPaddingX="px-4 sm:px-5"
           rows={transferHistory}
           onRowClick={(txn) => onSelectTransaction?.(txn)}
           emptyTitle="No transfers recorded for this beneficiary yet."
@@ -446,7 +406,7 @@ export function BeneficiaryDetailView({
                     onExportTransfer?.(txn);
                   }}
                   aria-label={`Export transfer ${txn.reference}`}
-                  className="rounded p-1 text-[#475467] hover:bg-gray-100 cursor-pointer"
+                  className="inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg text-[#475467] hover:bg-gray-100 cursor-pointer"
                 >
                   <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 16V4m0 0l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />

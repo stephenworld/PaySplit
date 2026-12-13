@@ -6,6 +6,7 @@ import NotificationsPopover from "../dashboard/NotificationsPopover";
 const ADMIN_LINKS = [
   { label: "Overview", to: "/admin", end: true },
   { label: "Manage Users", to: "/admin/users" },
+  { label: "Support", to: "/admin/support" },
   { label: "Settings", to: "/admin/settings" },
 ];
 
@@ -18,6 +19,7 @@ export default function AdminNavbar({
   onOpenSearch,
   onLogout,
   badgeCount = 0,
+  openSupportCount = 0,
   notifications = [],
   unreadCount,
   notificationsLoading = false,
@@ -80,6 +82,11 @@ export default function AdminNavbar({
                 }
               >
                 {item.label}
+                {item.to === "/admin/support" && openSupportCount > 0 && (
+                  <span className="ml-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[#EFF8FF] px-1.5 py-0.5 text-[11px] font-semibold text-[#0B5A91]">
+                    {openSupportCount > 99 ? "99+" : openSupportCount}
+                  </span>
+                )}
               </NavLink>
             ))}
           </nav>
@@ -197,6 +204,11 @@ export default function AdminNavbar({
                     }
                   >
                     {item.label}
+                    {item.to === "/admin/support" && openSupportCount > 0 && (
+                      <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-[#EFF8FF] px-1.5 py-0.5 text-[11px] font-semibold text-[#0B5A91]">
+                        {openSupportCount > 99 ? "99+" : openSupportCount}
+                      </span>
+                    )}
                   </NavLink>
                 ))}
               </nav>
@@ -222,7 +234,7 @@ export default function AdminNavbar({
           {[
             { label: "Overview", to: "/admin", end: true },
             { label: "Users", to: "/admin/users" },
-            { label: "Ledger", to: "/admin/transactions" },
+            { label: "Support", to: "/admin/support" },
             { label: "Settings", to: "/admin/settings" },
           ].map((item) => (
             <li key={item.to}>
@@ -238,6 +250,11 @@ export default function AdminNavbar({
                 }
               >
                 {item.label}
+                {item.to === "/admin/support" && openSupportCount > 0 && (
+                  <span className="ml-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[#EFF8FF] px-1.5 py-0.5 text-[11px] font-semibold text-[#0B5A91]">
+                    {openSupportCount > 99 ? "99+" : openSupportCount}
+                  </span>
+                )}
               </NavLink>
             </li>
           ))}

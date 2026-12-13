@@ -8,8 +8,6 @@ import {
   WALLET_ACCENT_STYLES as ACCENT_STYLES,
 } from "../../../pages/dashboard/dashboardData";
 
-const ACTIVITY_PAGE_SIZE = 5;
-
 export function WalletIcon({ accent }) {
   if (accent === "green") {
     return (
@@ -78,7 +76,6 @@ function WalletActivityTable({
 }) {
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState(tabs[0].id);
-  const [page, setPage] = useState(1);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -98,30 +95,18 @@ function WalletActivityTable({
     });
   }, [transactions, activeTab, search]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / ACTIVITY_PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const rows = filtered.slice(
-    (safePage - 1) * ACTIVITY_PAGE_SIZE,
-    safePage * ACTIVITY_PAGE_SIZE,
-  );
-
   return (
     <DataTable
       title={title}
       searchValue={search}
-      onSearchChange={(val) => {
-        setSearch(val);
-        setPage(1);
-      }}
+      onSearchChange={setSearch}
       tabs={tabs}
       activeTab={activeTab}
-      onTabChange={(id) => {
-        setActiveTab(id);
-        setPage(1);
-      }}
+      onTabChange={setActiveTab}
       tabsAriaLabel="Wallet activity filter"
-      tableMinWidth="min-w-[720px]"
-      rows={rows}
+      tableMinWidth="min-w-[780px]"
+      cellPaddingX="px-4 sm:px-5"
+      rows={filtered}
       onRowClick={(txn) => onSelectTransaction?.(txn)}
       showRowChevron
       emptyTitle="No wallet activity entries match your filter."
@@ -195,44 +180,6 @@ function WalletActivityTable({
           },
         },
       ]}
-      renderMobileCard={(txn) => {
-        const isInflow = txn.direction === "inflow";
-        return (
-          <button
-            key={txn.id}
-            type="button"
-            onClick={() => onSelectTransaction?.(txn)}
-            className="min-h-[56px] w-full rounded-xl border border-[#EAECF0] p-3.5 text-left transition hover:bg-[#F9FAFB]"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-sm font-medium text-[#101828]">
-                {txn.destination}
-              </span>
-              <span
-                className={`shrink-0 text-sm font-semibold tabular-nums ${
-                  isInflow ? "text-[#12B76A]" : "text-[#33A7F5]"
-                }`}
-              >
-                {isInflow
-                  ? formatNaira(txn.amount, { decimals: 0 })
-                  : `-${formatNaira(txn.amount, { decimals: 0 })}`}
-              </span>
-            </div>
-            <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-[#667085]">
-              <span className="truncate">
-                {txn.reference} &bull; {txn.date}
-              </span>
-              <TableStatusPill status={txn.status} />
-            </div>
-          </button>
-        );
-      }}
-      footerSummary={`Showing ${rows.length} of ${filtered.length} activity entries`}
-      pagination={{
-        page: safePage,
-        totalPages,
-        onPageChange: setPage,
-      }}
     />
   );
 }

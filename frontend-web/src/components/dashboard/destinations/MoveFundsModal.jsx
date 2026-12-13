@@ -1,10 +1,12 @@
 import { useState } from "react";
+import CurrencyInput from "../../CurrencyInput";
 import Modal from "../../Modal";
 import { AuthAlert, AuthSubmitButton } from "../../auth/AuthFormFields";
 import {
   formatNaira,
   maskAccountNumber,
 } from "../../../pages/dashboard/dashboardData";
+import { parseMoneyInput } from "../../../utils/currency";
 
 /**
  * Modal to move funds between a destination wallet and the main salary account.
@@ -25,7 +27,7 @@ export default function MoveFundsModal({
 
   if (!wallet) return null;
 
-  const numericAmount = Number(amount);
+  const numericAmount = parseMoneyInput(amount);
   const accountLabel = salaryAccount?.accountNumber
     ? `${salaryAccount.bankName || "PaySplit"} (${maskAccountNumber(salaryAccount.accountNumber)})`
     : "Main Salary Account";
@@ -192,18 +194,15 @@ export default function MoveFundsModal({
                   : `Salary: ${formatNaira(salaryBalance, { decimals: 0 })}`}
               </span>
             </div>
-            <input
+            <CurrencyInput
               id="move-funds-amount"
-              type="number"
-              min="1"
               disabled={submitting}
               value={amount}
-              onChange={(e) => {
-                setAmount(e.target.value);
+              onValueChange={(val) => {
+                setAmount(val);
                 if (error) setError("");
               }}
               placeholder="e.g ₦50,000"
-              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 disabled:bg-gray-50"
             />
           </div>
 

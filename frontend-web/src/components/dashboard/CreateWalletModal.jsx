@@ -1,7 +1,9 @@
 import { useState } from "react";
+import CurrencyInput from "../CurrencyInput";
 import Modal from "../Modal";
 import { AuthAlert } from "../auth/AuthFormFields";
 import { WALLET_ACCENT_OPTIONS } from "../../pages/dashboard/dashboardData";
+import { formatMoneyInput, parseMoneyInput } from "../../utils/currency";
 
 const WALLET_CATEGORIES = [
   "Savings",
@@ -34,7 +36,9 @@ export default function CreateWalletModal({
     initialWallet?.description ?? "",
   );
   const [targetAmount, setTargetAmount] = useState(
-    initialWallet?.targetAmount ? String(initialWallet.targetAmount) : "",
+    initialWallet?.targetAmount
+      ? formatMoneyInput(initialWallet.targetAmount)
+      : "",
   );
   const [noTarget, setNoTarget] = useState(
     initialWallet ? initialWallet.targetAmount === 0 : false,
@@ -60,7 +64,7 @@ export default function CreateWalletModal({
 
     const trimmedTarget = targetAmount.trim();
     const hasTargetValue = !noTarget && trimmedTarget !== "";
-    const parsedTarget = hasTargetValue ? Number(trimmedTarget) : 0;
+    const parsedTarget = hasTargetValue ? parseMoneyInput(trimmedTarget) : 0;
     if (hasTargetValue && (Number.isNaN(parsedTarget) || parsedTarget <= 0)) {
       setError("Enter a valid target amount or leave it blank.");
       return;
@@ -174,18 +178,15 @@ export default function CreateWalletModal({
             >
               Target Amount (₦, optional)
             </label>
-            <input
+            <CurrencyInput
               id="create-wallet-amount"
-              type="number"
-              min="0"
               disabled={noTarget || submitting}
               value={noTarget ? "" : targetAmount}
-              onChange={(e) => {
-                setTargetAmount(e.target.value);
+              onValueChange={(val) => {
+                setTargetAmount(val);
                 if (error) setError("");
               }}
               placeholder="e.g ₦1,500,000"
-              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 disabled:cursor-not-allowed disabled:bg-gray-50"
             />
             <label className="mt-2 inline-flex items-center gap-2 text-xs text-[#475467] cursor-pointer">
               <input

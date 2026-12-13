@@ -62,6 +62,26 @@ function EventIcon({ eventType }) {
       </span>
     );
   }
+  if (eventType === "user.registered") {
+    return (
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF4FF] text-[#3538CD]">
+        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path strokeLinecap="round" strokeLinejoin="round" d="M19 8v6M22 11h-6" />
+        </svg>
+      </span>
+    );
+  }
+  if (eventType === "support.created" || eventType === "support.updated") {
+    return (
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F4F3FF] text-[#5925DC]">
+        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+        </svg>
+      </span>
+    );
+  }
   if (eventType === "account.alert") {
     return (
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FEF3F2] text-[#F04438]">

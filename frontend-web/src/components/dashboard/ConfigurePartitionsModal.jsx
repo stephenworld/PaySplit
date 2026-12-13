@@ -1,4 +1,5 @@
 import { useState } from "react";
+import CurrencyInput from "../CurrencyInput";
 import Modal from "../Modal";
 import { AuthAlert } from "../auth/AuthFormFields";
 import { useBankAccountLookup } from "../../hooks/useBankAccountLookup";
@@ -10,6 +11,7 @@ import {
   computeRuleMonthlyAmount,
   formatNaira,
 } from "../../pages/dashboard/dashboardData";
+import { formatMoneyInput, parseMoneyInput } from "../../utils/currency";
 
 const CATEGORIES = [
   "Emergency",
@@ -96,7 +98,7 @@ export default function ConfigurePartitionsModal({
   );
   const [monthlySalary, setMonthlySalary] = useState(
     initialSalaryIncome?.monthlySalary > 0
-      ? String(initialSalaryIncome.monthlySalary)
+      ? formatMoneyInput(initialSalaryIncome.monthlySalary)
       : "",
   );
   const [expectedPayday, setExpectedPayday] = useState(
@@ -160,7 +162,7 @@ export default function ConfigurePartitionsModal({
 
   const handleStep1Next = (e) => {
     e.preventDefault();
-    const parsed = Number(String(monthlySalary).replace(/[^\d.]/g, ""));
+    const parsed = parseMoneyInput(monthlySalary);
     if (!employer.trim()) {
       setError("Please enter your employer name.");
       return;
@@ -218,7 +220,7 @@ export default function ConfigurePartitionsModal({
       setError("Wallet name is required.");
       return;
     }
-    const targetNum = Number(String(walletTarget).replace(/[^\d.]/g, ""));
+    const targetNum = parseMoneyInput(walletTarget);
     if (!noTarget && (Number.isNaN(targetNum) || targetNum <= 0)) {
       setError("Enter a budget target amount or select No Targeted Amount.");
       return;
@@ -290,7 +292,7 @@ export default function ConfigurePartitionsModal({
 
   const handleStep5Submit = async (e) => {
     e.preventDefault();
-    const salaryNum = Number(String(monthlySalary).replace(/[^\d.]/g, "")) || 0;
+    const salaryNum = parseMoneyInput(monthlySalary);
 
     setSubmitting(true);
     setError("");
@@ -313,7 +315,8 @@ export default function ConfigurePartitionsModal({
           return;
         }
 
-        const numericVal = Number(ruleValue);
+        const numericVal =
+          ruleMethod === "fixed" ? parseMoneyInput(ruleValue) : Number(ruleValue);
         if (Number.isNaN(numericVal) || numericVal <= 0) {
           setError("Enter an allocation amount or percentage greater than zero.");
           setSubmitting(false);
@@ -505,21 +508,16 @@ export default function ConfigurePartitionsModal({
               >
                 Monthly Salary Amount
               </label>
-              <div className="flex items-center rounded-xl border border-gray-200 px-3.5 focus-within:border-[#33A7F5] focus-within:ring-2 focus-within:ring-[#33A7F5]/20">
-                <span className="mr-1 text-sm text-[#667085]">₦</span>
-                <input
-                  id="wizard-salary"
-                  type="number"
-                  min="0"
-                  placeholder="e.g. 500000"
-                  value={monthlySalary}
-                  onChange={(e) => {
-                    setMonthlySalary(e.target.value);
-                    if (error) setError("");
-                  }}
-                  className="w-full py-2.5 text-sm text-[#101828] outline-none"
-                />
-              </div>
+              <CurrencyInput
+                id="wizard-salary"
+                prefix="₦"
+                placeholder="e.g. 500,000"
+                value={monthlySalary}
+                onValueChange={(val) => {
+                  setMonthlySalary(val);
+                  if (error) setError("");
+                }}
+              />
             </div>
 
             <div>
@@ -836,18 +834,15 @@ export default function ConfigurePartitionsModal({
               >
                 Budget Target Amount (₦)
               </label>
-              <input
+              <CurrencyInput
                 id="wizard-wallet-target"
-                type="number"
-                min="0"
                 disabled={noTarget || submitting}
                 value={noTarget ? "" : walletTarget}
-                onChange={(e) => {
-                  setWalletTarget(e.target.value);
+                onValueChange={(val) => {
+                  setWalletTarget(val);
                   if (error) setError("");
                 }}
                 placeholder="e.g ₦1,500,000"
-                className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 disabled:bg-gray-50"
               />
               <label className="mt-2 inline-flex items-center gap-2 text-xs text-[#475467] cursor-pointer">
                 <input
@@ -1198,6 +1193,12 @@ export default function ConfigurePartitionsModal({
                   disabled={submitting}
                   onClick={() => {
                     setRuleMethod(m.id);
+                    setRuleValue((prev) => {
+                      if (!prev) return "";
+                      return m.id === "fixed"
+                        ? formatMoneyInput(prev)
+                        : String(parseMoneyInput(prev) || "");
+                    });
                     if (error) setError("");
                   }}
                   className={`rounded-lg px-3 py-1.5 text-xs transition cursor-pointer ${
@@ -1211,19 +1212,31 @@ export default function ConfigurePartitionsModal({
               ))}
             </div>
 
-            <input
-              type="number"
-              min="1"
-              step="any"
-              disabled={submitting}
-              value={ruleValue}
-              onChange={(e) => {
-                setRuleValue(e.target.value);
-                if (error) setError("");
-              }}
-              placeholder={ruleMethod === "fixed" ? "e.g ₦30,000" : "e.g 15%"}
-              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
-            />
+            {ruleMethod === "fixed" ? (
+              <CurrencyInput
+                disabled={submitting}
+                value={ruleValue}
+                onValueChange={(val) => {
+                  setRuleValue(val);
+                  if (error) setError("");
+                }}
+                placeholder="e.g ₦30,000"
+              />
+            ) : (
+              <input
+                type="number"
+                min="1"
+                step="any"
+                disabled={submitting}
+                value={ruleValue}
+                onChange={(e) => {
+                  setRuleValue(e.target.value);
+                  if (error) setError("");
+                }}
+                placeholder="e.g 15%"
+                className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              />
+            )}
           </div>
 
           <button

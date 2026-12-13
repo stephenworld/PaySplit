@@ -1,8 +1,10 @@
 import { useRef, useState } from "react";
+import CurrencyInput from "../CurrencyInput";
 import Modal from "../Modal";
 import { AuthAlert, AuthSubmitButton } from "../auth/AuthFormFields";
 import { formatNaira } from "../../pages/dashboard/dashboardData";
 import { adminService } from "../../services/adminService";
+import { formatMoneyInput, parseMoneyInput } from "../../utils/currency";
 
 function createIdempotencyKey(employeeId) {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -23,7 +25,9 @@ export default function PaySalaryModal({
   onExecuted,
 }) {
   const [amount, setAmount] = useState(
-    employee?.salaryAmount > 0 ? String(employee.salaryAmount) : "250000",
+    employee?.salaryAmount > 0
+      ? formatMoneyInput(employee.salaryAmount)
+      : "250,000",
   );
   const [source, setSource] = useState(employee?.employer || "PaySplit Test Payroll");
   const [submitting, setSubmitting] = useState(false);
@@ -32,7 +36,7 @@ export default function PaySalaryModal({
 
   if (!employee) return null;
 
-  const numericAmount = Number(amount) || 0;
+  const numericAmount = parseMoneyInput(amount);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -91,15 +95,11 @@ export default function PaySalaryModal({
             <label htmlFor="admin-payin-amount" className="mb-1.5 block text-xs font-medium text-[#344054]">
               Salary Amount (NGN)
             </label>
-            <input
+            <CurrencyInput
               id="admin-payin-amount"
-              type="number"
-              min="1"
-              step="0.01"
               disabled={submitting}
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none focus:border-[#33A7F5] disabled:bg-gray-50"
+              onValueChange={setAmount}
             />
           </div>
           <div>
