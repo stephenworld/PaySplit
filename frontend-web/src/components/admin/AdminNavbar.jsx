@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import logo from "../../assets/logo.png";
+import NotificationsPopover from "../dashboard/NotificationsPopover";
 
 const ADMIN_LINKS = [
   { label: "Overview", to: "/admin", end: true },
@@ -17,6 +18,13 @@ export default function AdminNavbar({
   onOpenSearch,
   onLogout,
   badgeCount = 0,
+  notifications = [],
+  unreadCount,
+  notificationsLoading = false,
+  notificationsError = "",
+  onReloadNotifications,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
 }) {
   const [openedPath, setOpenedPath] = useState(null);
   const { pathname } = useLocation();
@@ -90,22 +98,20 @@ export default function AdminNavbar({
               </svg>
             </button>
 
-            <Link
-              to="/admin/transactions"
-              aria-label="Flagged & ledger activity"
-              className="relative inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center rounded-xl border border-[#EAECF0] bg-white text-[#344054] transition hover:bg-gray-50"
-            >
-              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
-                />
-              </svg>
-              {badgeCount > 0 && (
-                <span className="absolute right-2.5 top-2.5 md:right-2 md:top-2 h-1.5 w-1.5 rounded-full bg-[#33A7F5]" />
-              )}
-            </Link>
+            <NotificationsPopover
+              notifications={notifications}
+              unreadCount={
+                typeof unreadCount === "number" && unreadCount > 0
+                  ? unreadCount
+                  : badgeCount
+              }
+              loading={notificationsLoading}
+              error={notificationsError}
+              onRetry={onReloadNotifications}
+              onMarkRead={onMarkNotificationRead}
+              onMarkAllRead={onMarkAllNotificationsRead}
+              variant="light"
+            />
 
             <Link
               to="/admin/settings"

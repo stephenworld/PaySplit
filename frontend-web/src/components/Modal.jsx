@@ -22,6 +22,7 @@ const FOCUSABLE_SELECTOR = [
  * @param {string} [props.ariaLabel]
  * @param {string} [props.ariaLabelledBy]
  * @param {string} [props.className]
+ * @param {string} [props.containerClassName]
  * @param {import("react").ReactNode} props.children
  */
 export default function Modal({
@@ -33,6 +34,7 @@ export default function Modal({
   ariaLabel,
   ariaLabelledBy,
   className = "max-w-[440px] p-6 sm:p-8",
+  containerClassName = "items-center justify-center",
   children,
 }) {
   const panelRef = useRef(null);
@@ -140,7 +142,7 @@ export default function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-3 sm:p-4 font-[Inter]"
+      className={`fixed inset-0 z-50 flex bg-black/65 backdrop-blur-[2px] p-3 sm:p-4 font-[Inter] ${containerClassName}`}
       onMouseDown={handleBackdropMouseDown}
       onClick={handleBackdropClick}
     >

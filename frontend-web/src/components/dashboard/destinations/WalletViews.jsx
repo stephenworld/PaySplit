@@ -1,28 +1,16 @@
 import { useMemo, useState } from "react";
-import { formatNaira } from "../../../pages/dashboard/dashboardData";
-
-const ACCENT_STYLES = {
-  green: {
-    card: "border-[#D1FADF] bg-[linear-gradient(180deg,#ECFDF3_0%,#FFFFFF_100%)]",
-    icon: "bg-[#16A34A] text-white",
-  },
-  red: {
-    card: "border-[#FEE4E2] bg-[linear-gradient(180deg,#FFF1EE_0%,#FFFFFF_100%)]",
-    icon: "bg-[#EF4444] text-white",
-  },
-  purple: {
-    card: "border-[#E9D7FE] bg-[linear-gradient(180deg,#F5F0FF_0%,#FFFFFF_100%)]",
-    icon: "bg-[#7C3AED] text-white",
-  },
-  blue: {
-    card: "border-[#D1E9FF] bg-[linear-gradient(180deg,#EFF8FF_0%,#FFFFFF_100%)]",
-    icon: "bg-[#33A7F5] text-white",
-  },
-};
+import DataTable, {
+  TableCategoryPill,
+  TableStatusPill,
+} from "../../DataTable";
+import {
+  formatNaira,
+  WALLET_ACCENT_STYLES as ACCENT_STYLES,
+} from "../../../pages/dashboard/dashboardData";
 
 const ACTIVITY_PAGE_SIZE = 5;
 
-function WalletIcon({ accent }) {
+export function WalletIcon({ accent }) {
   if (accent === "green") {
     return (
       <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}>
@@ -118,249 +106,134 @@ function WalletActivityTable({
   );
 
   return (
-    <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-sm sm:text-base font-medium text-[#101828]">
-          {title}
-        </h2>
-
-        <div className="flex w-full sm:w-auto flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
-          <div className="relative w-full sm:w-auto">
-            <svg
-              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#98A2B3]"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              aria-hidden="true"
-            >
-              <circle cx="11" cy="11" r="7" />
-              <path strokeLinecap="round" d="M20 20l-3.5-3.5" />
-            </svg>
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Search"
-              className="min-h-11 md:min-h-0 w-full sm:w-44 rounded-xl border border-[#EAECF0] bg-white py-2 md:py-1.5 pl-8 pr-3 text-base md:text-xs text-[#101828] placeholder:text-[#98A2B3] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
-            />
-          </div>
-
-          <div className="inline-flex max-w-full overflow-x-auto rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs no-scrollbar">
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  setPage(1);
-                }}
-                className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
-                  activeTab === tab.id
-                    ? "bg-white font-medium text-[#101828] shadow-xs"
-                    : "text-[#667085] hover:text-[#101828]"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Desktop Table */}
-      <div className="mt-4 hidden md:block overflow-x-auto">
-        <table className="w-full min-w-[720px] text-left">
-          <thead>
-            <tr className="bg-[#F9FAFB] text-xs font-medium text-[#667085]">
-              <th className="w-10 rounded-l-lg py-2.5 pl-3">
-                <input
-                  type="checkbox"
-                  aria-label="Select all wallet activities"
-                  className="h-3.5 w-3.5 rounded border-gray-300 accent-[#33A7F5]"
-                />
-              </th>
-              <th className="py-2.5">Reference</th>
-              <th className="py-2.5">Destination</th>
-              <th className="py-2.5">Category</th>
-              <th className="py-2.5">Date</th>
-              <th className="py-2.5">Status</th>
-              <th className="py-2.5 text-right">Amount</th>
-              <th className="w-8 rounded-r-lg py-2.5 pr-3" />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#F2F4F7] text-xs sm:text-sm">
-            {rows.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="py-10 text-center text-xs text-[#667085]">
-                  No wallet activity entries match your filter.
-                </td>
-              </tr>
-            ) : (
-              rows.map((txn) => {
-                const isInflow = txn.direction === "inflow";
-                return (
-                  <tr
-                    key={txn.id}
-                    onClick={() => onSelectTransaction?.(txn)}
-                    className="transition hover:bg-[#F9FAFB] cursor-pointer"
-                  >
-                    <td
-                      className="py-3.5 pl-3"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${txn.reference}`}
-                        className="h-3.5 w-3.5 rounded border-gray-300 accent-[#33A7F5]"
-                      />
-                    </td>
-                    <td className="py-3.5 font-medium text-[#344054]">
-                      {txn.reference}
-                    </td>
-                    <td className="py-3.5">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-                            isInflow
-                              ? "bg-[#ECFDF3] text-[#12B76A]"
-                              : "bg-[#EFF8FF] text-[#33A7F5]"
-                          }`}
-                        >
-                          <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2}>
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              d={
-                                isInflow
-                                  ? "M17 7L7 17M7 17h8M7 17V9"
-                                  : "M7 17L17 7M17 7H9M17 7v8"
-                              }
-                            />
-                          </svg>
-                        </span>
-                        <span className="text-[#101828]">{txn.destination}</span>
-                      </div>
-                    </td>
-                    <td className="py-3.5">
-                      <span className="inline-block rounded-md bg-[#F2F4F7] px-2.5 py-0.5 text-xs font-medium text-[#344054]">
-                        {txn.category}
-                      </span>
-                    </td>
-                    <td className="py-3.5 text-[#667085]">{txn.date}</td>
-                    <td className="py-3.5">
-                      <span className="inline-block rounded-md bg-[#ECFDF3] px-2.5 py-0.5 text-xs font-medium text-[#027A48]">
-                        {txn.status}
-                      </span>
-                    </td>
-                    <td
-                      className={`py-3.5 text-right font-semibold ${
-                        isInflow ? "text-[#12B76A]" : "text-[#33A7F5]"
-                      }`}
-                    >
-                      {isInflow
-                        ? formatNaira(txn.amount, { decimals: 0 })
-                        : `-${formatNaira(txn.amount, { decimals: 0 })}`}
-                    </td>
-                    <td className="py-3.5 pr-3 text-right text-[#98A2B3]">
-                      &rsaquo;
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Mobile Cards */}
-      <div className="mt-4 space-y-2.5 md:hidden">
-        {rows.length === 0 ? (
-          <p className="py-8 text-center text-xs text-[#667085]">
-            No wallet activity entries match your filter.
-          </p>
-        ) : (
-          rows.map((txn) => {
+    <DataTable
+      title={title}
+      searchValue={search}
+      onSearchChange={(val) => {
+        setSearch(val);
+        setPage(1);
+      }}
+      tabs={tabs}
+      activeTab={activeTab}
+      onTabChange={(id) => {
+        setActiveTab(id);
+        setPage(1);
+      }}
+      tabsAriaLabel="Wallet activity filter"
+      tableMinWidth="min-w-[720px]"
+      rows={rows}
+      onRowClick={(txn) => onSelectTransaction?.(txn)}
+      showRowChevron
+      emptyTitle="No wallet activity entries match your filter."
+      columns={[
+        {
+          key: "reference",
+          header: "Reference",
+          cellClassName: "font-medium text-[#344054] whitespace-nowrap",
+        },
+        {
+          key: "destination",
+          header: "Destination",
+          cellClassName: "text-[#101828]",
+          render: (txn) => {
             const isInflow = txn.direction === "inflow";
             return (
-              <button
-                key={txn.id}
-                type="button"
-                onClick={() => onSelectTransaction?.(txn)}
-                className="min-h-[56px] w-full rounded-xl border border-[#EAECF0] p-3.5 text-left transition hover:bg-[#F9FAFB]"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-medium text-[#101828]">
-                    {txn.destination}
-                  </span>
-                  <span
-                    className={`shrink-0 text-sm font-semibold ${
-                      isInflow ? "text-[#12B76A]" : "text-[#33A7F5]"
-                    }`}
-                  >
-                    {isInflow
-                      ? formatNaira(txn.amount, { decimals: 0 })
-                      : `-${formatNaira(txn.amount, { decimals: 0 })}`}
-                  </span>
-                </div>
-                <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-[#667085]">
-                  <span className="truncate">
-                    {txn.reference} &bull; {txn.date}
-                  </span>
-                  <span className="shrink-0 rounded-md bg-[#ECFDF3] px-2 py-0.5 text-[11px] font-medium text-[#027A48]">
-                    {txn.status}
-                  </span>
-                </div>
-              </button>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                    isInflow
+                      ? "bg-[#ECFDF3] text-[#12B76A]"
+                      : "bg-[#EFF8FF] text-[#33A7F5]"
+                  }`}
+                >
+                  <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2}>
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d={
+                        isInflow
+                          ? "M17 7L7 17M7 17h8M7 17V9"
+                          : "M7 17L17 7M17 7H9M17 7v8"
+                      }
+                    />
+                  </svg>
+                </span>
+                <span className="truncate">{txn.destination}</span>
+              </div>
             );
-          })
-        )}
-      </div>
-
-      {/* Pagination Footer */}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#F2F4F7] pt-3.5 text-xs text-[#667085]">
-        <p>
-          Showing {rows.length} of {filtered.length} activity entries
-        </p>
-        <div className="flex items-center gap-1">
+          },
+        },
+        {
+          key: "category",
+          header: "Category",
+          render: (txn) => <TableCategoryPill>{txn.category}</TableCategoryPill>,
+        },
+        {
+          key: "date",
+          header: "Date",
+          cellClassName: "text-[#667085] whitespace-nowrap",
+        },
+        {
+          key: "status",
+          header: "Status",
+          render: (txn) => <TableStatusPill status={txn.status} />,
+        },
+        {
+          key: "amount",
+          header: "Amount",
+          align: "right",
+          cellClassName: "font-semibold tabular-nums whitespace-nowrap",
+          render: (txn) => {
+            const isInflow = txn.direction === "inflow";
+            return (
+              <span className={isInflow ? "text-[#12B76A]" : "text-[#33A7F5]"}>
+                {isInflow
+                  ? formatNaira(txn.amount, { decimals: 0 })
+                  : `-${formatNaira(txn.amount, { decimals: 0 })}`}
+              </span>
+            );
+          },
+        },
+      ]}
+      renderMobileCard={(txn) => {
+        const isInflow = txn.direction === "inflow";
+        return (
           <button
+            key={txn.id}
             type="button"
-            disabled={safePage <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-full text-[#475467] hover:bg-gray-100 disabled:text-gray-300 cursor-pointer"
-            aria-label="Previous page"
+            onClick={() => onSelectTransaction?.(txn)}
+            className="min-h-[56px] w-full rounded-xl border border-[#EAECF0] p-3.5 text-left transition hover:bg-[#F9FAFB]"
           >
-            &lsaquo;
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-sm font-medium text-[#101828]">
+                {txn.destination}
+              </span>
+              <span
+                className={`shrink-0 text-sm font-semibold tabular-nums ${
+                  isInflow ? "text-[#12B76A]" : "text-[#33A7F5]"
+                }`}
+              >
+                {isInflow
+                  ? formatNaira(txn.amount, { decimals: 0 })
+                  : `-${formatNaira(txn.amount, { decimals: 0 })}`}
+              </span>
+            </div>
+            <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-[#667085]">
+              <span className="truncate">
+                {txn.reference} &bull; {txn.date}
+              </span>
+              <TableStatusPill status={txn.status} />
+            </div>
           </button>
-          {Array.from({ length: totalPages }, (_, i) => i + 1).map((num) => (
-            <button
-              key={num}
-              type="button"
-              onClick={() => setPage(num)}
-              className={`inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-full text-xs font-medium cursor-pointer ${
-                num === safePage
-                  ? "bg-[#101828] text-white"
-                  : "text-[#667085] hover:bg-gray-100"
-              }`}
-            >
-              {num}
-            </button>
-          ))}
-          <button
-            type="button"
-            disabled={safePage >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-full text-[#475467] hover:bg-gray-100 disabled:text-gray-300 cursor-pointer"
-            aria-label="Next page"
-          >
-            &rsaquo;
-          </button>
-        </div>
-      </div>
-    </section>
+        );
+      }}
+      footerSummary={`Showing ${rows.length} of ${filtered.length} activity entries`}
+      pagination={{
+        page: safePage,
+        totalPages,
+        onPageChange: setPage,
+      }}
+    />
   );
 }
 

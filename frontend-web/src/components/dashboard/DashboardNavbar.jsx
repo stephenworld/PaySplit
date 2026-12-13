@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import logo from "../../assets/logo.png";
+import Modal from "../Modal";
 import NotificationsPopover from "./NotificationsPopover";
 
 const DASHBOARD_LINKS = [
@@ -50,18 +51,52 @@ function MobileTabIcon({ icon }) {
  */
 export default function DashboardNavbar({
   user,
+  sharedPaystackAccount = {},
   onOpenSearch,
   onLogout,
   notifications = [],
+  unreadCount,
+  notificationsLoading = false,
+  notificationsError = "",
+  onReloadNotifications,
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
 }) {
   const [openedPath, setOpenedPath] = useState(null);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const [copiedAccount, setCopiedAccount] = useState(false);
   const { pathname } = useLocation();
   const navigate = useNavigate();
 
   const isHomeRoute = pathname === "/dashboard" || pathname === "/dashboard/";
   const drawerOpen = openedPath === pathname;
+
+  const isDedicatedMode = Boolean(sharedPaystackAccount?.dedicatedEnabled);
+  const hasPersonalDva = Boolean(
+    user?.accountNumber && (user?.dvaStatus === "active" || isDedicatedMode),
+  );
+  const displayAccountNumber = hasPersonalDva
+    ? user.accountNumber
+    : sharedPaystackAccount?.accountNumber || "";
+  const displayBankName = hasPersonalDva
+    ? user.bankName
+    : sharedPaystackAccount?.bankName || "";
+  const displayAccountName = hasPersonalDva
+    ? user.dvaAccountName || `${user?.firstName || ""} ${user?.lastName || ""}`.trim()
+    : sharedPaystackAccount?.accountName ||
+      `${user?.firstName || ""} ${user?.lastName || ""}`.trim();
+
+  const handleCopyAccount = async () => {
+    if (!displayAccountNumber) return;
+    try {
+      await navigator.clipboard.writeText(displayAccountNumber);
+      setCopiedAccount(true);
+      window.setTimeout(() => setCopiedAccount(false), 1800);
+    } catch {
+      setCopiedAccount(false);
+    }
+  };
 
   useEffect(() => {
     if (!drawerOpen) return undefined;
@@ -82,6 +117,8 @@ export default function DashboardNavbar({
 
   const handleSignOut = async () => {
     setOpenedPath(null);
+    setAccountModalOpen(false);
+    setSignOutConfirmOpen(false);
     await onLogout?.();
     navigate("/");
   };
@@ -149,14 +186,21 @@ export default function DashboardNavbar({
 
             <NotificationsPopover
               notifications={notifications}
+              unreadCount={unreadCount}
+              loading={notificationsLoading}
+              error={notificationsError}
+              onRetry={onReloadNotifications}
               onMarkRead={onMarkNotificationRead}
               onMarkAllRead={onMarkAllNotificationsRead}
               variant="light"
             />
 
-            <Link
-              to="/dashboard/profile"
-              className="inline-flex h-11 md:h-9 items-center gap-2 rounded-xl border border-[#EAECF0] bg-white px-2.5 text-sm font-medium text-[#101828] transition hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5]"
+            <button
+              type="button"
+              onClick={() => setAccountModalOpen(true)}
+              aria-label="Open account details"
+              aria-expanded={accountModalOpen}
+              className="inline-flex h-11 md:h-9 items-center gap-2 rounded-xl border border-[#EAECF0] bg-white px-2.5 text-sm font-medium text-[#101828] transition hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] cursor-pointer"
             >
               {user?.avatarUrl ? (
                 <img
@@ -170,16 +214,6 @@ export default function DashboardNavbar({
                 </span>
               )}
               <span className="hidden sm:inline">{user?.firstName || "Account"}</span>
-            </Link>
-
-            <button
-              type="button"
-              onClick={handleSignOut}
-              aria-label="Sign out"
-              title="Sign out"
-              className="hidden sm:inline-flex h-9 items-center justify-center rounded-xl border border-[#EAECF0] bg-white px-2.5 text-xs font-medium text-[#667085] transition hover:bg-gray-50 hover:text-[#101828] cursor-pointer"
-            >
-              Sign out
             </button>
 
             {/* Mobile Account & Quick Links Drawer Trigger */}
@@ -270,7 +304,10 @@ export default function DashboardNavbar({
 
             <button
               type="button"
-              onClick={handleSignOut}
+              onClick={() => {
+                setOpenedPath(null);
+                setSignOutConfirmOpen(true);
+              }}
               className="flex min-h-11 w-full items-center justify-center rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-medium text-[#B42318] transition hover:bg-red-100"
             >
               Sign out
@@ -278,6 +315,169 @@ export default function DashboardNavbar({
           </aside>
         </div>
       )}
+
+      {/* Top-Right Profile Quick Account Modal */}
+      <Modal
+        isOpen={accountModalOpen}
+        onClose={() => setAccountModalOpen(false)}
+        showCloseButton={false}
+        containerClassName="items-start justify-end pt-14 sm:pt-16 sm:pr-6 lg:pr-10"
+        ariaLabel="Account quick overview"
+        className="max-w-[360px] p-5 sm:p-6"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {user?.avatarUrl ? (
+              <img
+                src={user.avatarUrl}
+                alt={user.firstName}
+                className="h-10 w-10 shrink-0 rounded-full object-cover"
+              />
+            ) : (
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1D2939] text-xs font-semibold text-white">
+                {user?.avatarInitials || "PS"}
+              </span>
+            )}
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-[#101828]">
+                {user?.firstName} {user?.lastName}
+              </p>
+              <p className="text-xs text-[#667085]">
+                {user?.tier || (user?.onboardingCompleted ? "Tier 2" : "Tier 1")}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAccountModalOpen(false)}
+            aria-label="Close account modal"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#667085] transition hover:bg-gray-100 hover:text-[#101828] cursor-pointer"
+          >
+            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div className="mt-4 rounded-xl border border-[#F2F4F7] bg-[#F9FAFB] p-4 space-y-3 text-xs">
+          {displayAccountNumber ? (
+            <>
+              <div>
+                <p className="text-[#667085]">Account Number:</p>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="text-lg font-semibold tracking-tight text-[#101828]">
+                    {displayAccountNumber}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyAccount}
+                    aria-label="Copy account number"
+                    title={copiedAccount ? "Copied!" : "Copy account number"}
+                    className="inline-flex items-center gap-1 rounded-lg p-1.5 text-[#12B76A] transition hover:bg-white cursor-pointer"
+                  >
+                    {copiedAccount ? (
+                      <span className="text-[11px] font-medium">Copied</span>
+                    ) : (
+                      <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                        <rect x="9" y="9" width="13" height="13" rx="2" />
+                        <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
+              </div>
+              {displayAccountName && (
+                <div>
+                  <p className="text-[#667085]">Account Name:</p>
+                  <p className="mt-0.5 font-medium text-[#101828]">{displayAccountName}</p>
+                </div>
+              )}
+              {displayBankName && (
+                <div>
+                  <p className="text-[#667085]">Bank Name:</p>
+                  <p className="mt-0.5 font-medium text-[#101828]">{displayBankName}</p>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div>
+                <p className="text-[#667085]">Receiving Mode:</p>
+                <p className="mt-0.5 font-medium text-[#101828]">
+                  {isDedicatedMode
+                    ? user?.onboardingCompleted
+                      ? "Virtual Account Provisioning"
+                      : "Complete KYC to Unlock Account"
+                    : "Paystack Shared Checkout"}
+                </p>
+              </div>
+              {user?.email && (
+                <div>
+                  <p className="text-[#667085]">Account Email:</p>
+                  <p className="mt-0.5 truncate font-medium text-[#101828]">{user.email}</p>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setAccountModalOpen(false);
+              setSignOutConfirmOpen(true);
+            }}
+            className="min-h-10 rounded-xl border border-[#EAECF0] bg-white px-3 py-2 text-xs sm:text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
+          >
+            Log Out
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAccountModalOpen(false);
+              navigate("/dashboard/profile");
+            }}
+            className="min-h-10 rounded-xl bg-[#33A7F5] px-3 py-2 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+          >
+            View Profile
+          </button>
+        </div>
+      </Modal>
+
+      {/* Sign Out Confirmation Modal */}
+      <Modal
+        isOpen={signOutConfirmOpen}
+        onClose={() => setSignOutConfirmOpen(false)}
+        showCloseButton={false}
+        containerClassName="items-start justify-end pt-14 sm:pt-16 sm:pr-6 lg:pr-10"
+        ariaLabel="Confirm sign out"
+        className="max-w-[360px] p-5 sm:p-6"
+      >
+        <h2 className="text-base font-semibold text-[#101828]">
+          Sign out of Paysplit?
+        </h2>
+        <p className="mt-1.5 text-xs leading-relaxed text-[#667085]">
+          If you sign out you&apos;ll need to sign in again to access your account.
+        </p>
+
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => setSignOutConfirmOpen(false)}
+            className="min-h-10 rounded-xl border border-[#EAECF0] bg-white px-3 py-2 text-xs sm:text-sm font-medium text-[#344054] transition hover:bg-gray-50 cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="min-h-10 rounded-xl bg-[#33A7F5] px-3 py-2 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+          >
+            Sign out
+          </button>
+        </div>
+      </Modal>
 
       {/* Floating Pill Bottom Navigation Bar (Mobile < md) */}
       <nav
