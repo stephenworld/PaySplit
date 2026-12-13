@@ -10,19 +10,30 @@ import {
 } from "../dashboardData";
 
 export default function Analytics() {
-  const { dashboardState, cashFlowPeriod, changeCashFlowPeriod } =
-    useOutletContext();
+  const {
+    dashboardState,
+    cashFlowPeriod,
+    cashFlowRefreshing = false,
+    cashFlowError = "",
+    changeCashFlowPeriod,
+  } = useOutletContext();
 
   const {
     salaryIncome,
     salaryBalance,
+    splitAllocation = 0,
     walletsMonthlyAllocation,
     beneficiariesMonthlyAllocation,
     remainingSalary,
     wallets,
     beneficiaries,
     splitRules,
-    cashFlowSeries,
+    cashFlowSeries = [],
+    cashFlowTotal = 0,
+    cashFlowDeltaPercent = null,
+    cashFlowDeltaLabel = "from last month",
+    cashFlowRangeLabel = "",
+    allocationBreakdown = [],
   } = dashboardState;
 
   const splitSummary = useMemo(
@@ -89,10 +100,19 @@ export default function Analytics() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="lg:col-span-8">
           <CashFlowCard
-            totalAmount={salaryIncome.monthlySalary || totalWalletBalance}
+            totalAmount={cashFlowTotal}
+            splitAllocation={splitAllocation}
+            monthlySalary={salaryIncome.monthlySalary}
+            deltaPercent={cashFlowDeltaPercent}
+            deltaLabel={cashFlowDeltaLabel}
+            rangeLabel={cashFlowRangeLabel}
             dateRange={cashFlowPeriod}
             onDateRangeChange={changeCashFlowPeriod}
             series={cashFlowSeries}
+            allocationBreakdown={allocationBreakdown}
+            refreshing={cashFlowRefreshing}
+            error={cashFlowError}
+            onRetry={() => changeCashFlowPeriod(cashFlowPeriod)}
           />
         </div>
         <div className="lg:col-span-4">

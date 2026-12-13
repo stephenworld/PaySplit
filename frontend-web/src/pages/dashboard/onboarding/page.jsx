@@ -21,7 +21,7 @@ function maskPhone(phone) {
 
 export default function Onboarding() {
   const navigate = useNavigate();
-  const { dashboardState, refreshDashboard } = useOutletContext();
+  const { dashboardState, realtimeVersion = 0, refreshDashboard } = useOutletContext();
   const { user, partitionsConfigured, sharedPaystackAccount = {} } = dashboardState;
 
   const [draft, setDraft] = useState({
@@ -70,7 +70,7 @@ export default function Onboarding() {
     return () => {
       active = false;
     };
-  }, [user.kycStatus]);
+  }, [user.kycStatus, realtimeVersion]);
 
   const statusMeta =
     KYC_STATUS_META[user.kycStatus] || KYC_STATUS_META.not_started;
@@ -163,8 +163,8 @@ export default function Onboarding() {
 
   const handleFinishKyc = async () => {
     setApprovedModalOpen(false);
-    await refreshDashboard();
-    if (!pendingReviewResult && !partitionsConfigured) {
+    await refreshDashboard({ silent: true });
+    if (user.kycStatus !== "pending_review" && !pendingReviewResult && !partitionsConfigured) {
       navigate("/dashboard?setup=partitions");
     } else {
       navigate("/dashboard");

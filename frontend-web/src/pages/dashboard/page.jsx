@@ -1,20 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
-import { Outlet } from "react-router";
+import { Outlet, useNavigate } from "react-router";
 import DashboardNavbar from "../../components/dashboard/DashboardNavbar";
 import { useAuth } from "../../context/AuthContext";
+import { useNotifications } from "../../hooks/useNotifications";
+import { useRealtimeUpdates } from "../../hooks/useRealtimeUpdates";
 import { dashboardService } from "../../services/dashboardService";
 import { destinationsService } from "../../services/destinationsService";
 import { splitRulesService } from "../../services/splitRulesService";
 
 export default function Dashboard() {
+  const navigate = useNavigate();
   const { user: authUser, setUser: setAuthUser, logout } = useAuth();
 
   const [dashboardState, setDashboardState] = useState(null);
   const [banks, setBanks] = useState([]);
   const [cashFlowPeriod, setCashFlowPeriod] = useState("6m");
+  const [cashFlowRefreshing, setCashFlowRefreshing] = useState(false);
+  const [cashFlowError, setCashFlowError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [realtimeVersion, setRealtimeVersion] = useState(0);
 
   const loadDashboardData = useCallback(async (period = "6m") => {
     const [summary, banksRes] = await Promise.all([
@@ -25,11 +31,21 @@ export default function Dashboard() {
   }, []);
 
   const refreshDashboard = useCallback(
-    async (periodOverride) => {
+    async (optionsOrPeriod) => {
+      const periodOverride =
+        typeof optionsOrPeriod === "string"
+          ? optionsOrPeriod
+          : optionsOrPeriod?.period;
+      const silent =
+        typeof optionsOrPeriod === "object" && Boolean(optionsOrPeriod?.silent);
       const targetPeriod = periodOverride || cashFlowPeriod;
-      setLoadError("");
+
+      if (!silent) {
+        setLoadError("");
+      }
       try {
         const { summary, banksRes } = await loadDashboardData(targetPeriod);
+        setLoadError("");
         setDashboardState(summary);
         if (summary?.user) {
           setAuthUser(summary.user);
@@ -38,7 +54,9 @@ export default function Dashboard() {
           setBanks(banksRes.banks);
         }
       } catch (err) {
-        setLoadError(err?.message || "Unable to load dashboard data.");
+        if (!silent) {
+          setLoadError(err?.message || "Unable to load dashboard data.");
+        }
       } finally {
         setIsLoading(false);
       }
@@ -46,12 +64,51 @@ export default function Dashboard() {
     [cashFlowPeriod, loadDashboardData, setAuthUser],
   );
 
+  const handleRealtimeSync = useCallback(async () => {
+    await refreshDashboard({ silent: true });
+    setRealtimeVersion((v) => v + 1);
+  }, [refreshDashboard]);
+
+  useRealtimeUpdates({
+    enabled: Boolean(authUser),
+    onEvents: handleRealtimeSync,
+    onFocusSync: handleRealtimeSync,
+  });
+
+  const {
+    notifications: notificationFeed,
+    unreadCount: unreadNotificationsCount,
+    loading: notificationsLoading,
+    error: notificationsError,
+    reload: reloadNotifications,
+    markRead: markFeedNotificationRead,
+    markAllRead: markAllFeedNotificationsRead,
+  } = useNotifications({
+    enabled: Boolean(authUser),
+    realtimeVersion,
+  });
+
   const changeCashFlowPeriod = useCallback(
     async (nextPeriod) => {
       setCashFlowPeriod(nextPeriod);
-      await refreshDashboard(nextPeriod);
+      setCashFlowRefreshing(true);
+      setCashFlowError("");
+      try {
+        const { summary, banksRes } = await loadDashboardData(nextPeriod);
+        setDashboardState(summary);
+        if (summary?.user) {
+          setAuthUser(summary.user);
+        }
+        if (banksRes?.banks) {
+          setBanks(banksRes.banks);
+        }
+      } catch (err) {
+        setCashFlowError(err?.message || "Unable to update cash flow period.");
+      } finally {
+        setCashFlowRefreshing(false);
+      }
     },
-    [refreshDashboard],
+    [loadDashboardData, setAuthUser],
   );
 
   useEffect(() => {
@@ -89,13 +146,13 @@ export default function Dashboard() {
     } else {
       result = await destinationsService.createWallet(walletInput);
     }
-    await refreshDashboard();
+    await handleRealtimeSync();
     return result?.wallet ?? null;
   };
 
   const deleteWallet = async (walletId) => {
     await destinationsService.deleteWallet(walletId);
-    await refreshDashboard();
+    await handleRealtimeSync();
   };
 
   const moveWalletFunds = async ({ walletId, amount, direction }) => {
@@ -103,7 +160,7 @@ export default function Dashboard() {
       amount,
       direction,
     });
-    await refreshDashboard();
+    await handleRealtimeSync();
     return res;
   };
 
@@ -117,18 +174,18 @@ export default function Dashboard() {
     } else {
       result = await destinationsService.createBeneficiary(beneficiaryInput);
     }
-    await refreshDashboard();
+    await handleRealtimeSync();
     return result?.beneficiary ?? null;
   };
 
   const toggleBeneficiaryStatus = async (beneficiaryId) => {
     await destinationsService.toggleBeneficiary(beneficiaryId);
-    await refreshDashboard();
+    await handleRealtimeSync();
   };
 
   const deleteBeneficiary = async (beneficiaryId) => {
     await destinationsService.deleteBeneficiary(beneficiaryId);
-    await refreshDashboard();
+    await handleRealtimeSync();
   };
 
   const saveSplitRule = async (ruleInput) => {
@@ -137,17 +194,17 @@ export default function Dashboard() {
     } else {
       await splitRulesService.create(ruleInput);
     }
-    await refreshDashboard();
+    await handleRealtimeSync();
   };
 
   const toggleSplitRuleStatus = async (ruleId) => {
     await splitRulesService.toggle(ruleId);
-    await refreshDashboard();
+    await handleRealtimeSync();
   };
 
   const deleteSplitRule = async (ruleId) => {
     await splitRulesService.remove(ruleId);
-    await refreshDashboard();
+    await handleRealtimeSync();
   };
 
   const completePartitionSetup = async ({ salaryUpdates, paymentMethod }) => {
@@ -167,17 +224,19 @@ export default function Dashboard() {
     if (summary?.user) {
       setAuthUser(summary.user);
     }
+    setRealtimeVersion((v) => v + 1);
     return summary;
   };
 
   const recordSalaryDeposit = async ({ amount, source }) => {
     const summary = await dashboardService.recordSalaryDeposit({ amount, source });
     setDashboardState(summary);
+    setRealtimeVersion((v) => v + 1);
     return summary;
   };
 
   const markNotificationRead = async (notificationId) => {
-    await dashboardService.markNotificationRead(notificationId);
+    await markFeedNotificationRead(notificationId);
     setDashboardState((prev) =>
       prev
         ? {
@@ -191,7 +250,7 @@ export default function Dashboard() {
   };
 
   const markAllNotificationsRead = async () => {
-    await dashboardService.markAllNotificationsRead();
+    await markAllFeedNotificationsRead();
     setDashboardState((prev) =>
       prev ? { ...prev, notifications: [] } : prev,
     );
@@ -203,7 +262,12 @@ export default function Dashboard() {
     <div className="min-h-screen bg-[#F9FAFB] font-[Inter] text-[#101828]">
       <DashboardNavbar
         user={activeUser}
-        notifications={dashboardState?.notifications ?? []}
+        sharedPaystackAccount={dashboardState?.sharedPaystackAccount}
+        notifications={notificationFeed}
+        unreadCount={unreadNotificationsCount}
+        notificationsLoading={notificationsLoading}
+        notificationsError={notificationsError}
+        onReloadNotifications={reloadNotifications}
         onMarkNotificationRead={markNotificationRead}
         onMarkAllNotificationsRead={markAllNotificationsRead}
         onLogout={logout}
@@ -211,7 +275,11 @@ export default function Dashboard() {
           const searchInput =
             document.getElementById("dashboard-activity-search") ||
             document.querySelector('input[type="search"]');
-          searchInput?.focus();
+          if (searchInput) {
+            searchInput.focus();
+          } else {
+            navigate("/dashboard/transactions");
+          }
         }}
       />
 
@@ -250,8 +318,11 @@ export default function Dashboard() {
               searchQuery,
               setSearchQuery,
               cashFlowPeriod,
+              cashFlowRefreshing,
+              cashFlowError,
               changeCashFlowPeriod,
               refreshDashboard,
+              realtimeVersion,
               addWallet,
               deleteWallet,
               moveWalletFunds,
@@ -265,6 +336,11 @@ export default function Dashboard() {
               recordSalaryDeposit,
               markNotificationRead,
               markAllNotificationsRead,
+              notificationFeed,
+              unreadNotificationsCount,
+              notificationsLoading,
+              notificationsError,
+              reloadNotifications,
             }}
           />
         )}

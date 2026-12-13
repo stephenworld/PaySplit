@@ -19,6 +19,7 @@ export default function Destinations() {
   const {
     dashboardState,
     banks,
+    realtimeVersion = 0,
     addWallet,
     moveWalletFunds,
     saveBeneficiary,
@@ -72,7 +73,7 @@ export default function Destinations() {
     return () => {
       cancelled = true;
     };
-  }, [recentActivities]);
+  }, [recentActivities, realtimeVersion]);
 
   const selectedWallet = useMemo(
     () => wallets.find((w) => w.id === selectedWalletId) ?? null,

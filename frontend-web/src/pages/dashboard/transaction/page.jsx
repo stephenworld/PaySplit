@@ -1,5 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useOutletContext } from "react-router";
+import DataTable, {
+  TableCategoryPill,
+  TableStatusPill,
+} from "../../../components/DataTable";
 import TransactionDetailsDrawer from "../../../components/dashboard/transactions/TransactionDetailsDrawer";
 import { transactionsService } from "../../../services/transactionsService";
 import { formatNaira } from "../dashboardData";
@@ -10,12 +14,6 @@ const TYPE_FILTERS = [
   { id: "wallet", label: "Wallet" },
   { id: "beneficiary", label: "Beneficiary" },
 ];
-
-const STATUS_STYLES = {
-  Success: "bg-[#ECFDF3] text-[#027A48]",
-  Pending: "bg-[#FFFAEB] text-[#B54708]",
-  Failed: "bg-[#FEF3F2] text-[#B42318]",
-};
 
 const PAGE_SIZE = 10;
 
@@ -62,6 +60,7 @@ export default function Transactions() {
   const outletCtx = useOutletContext();
   const wallets = outletCtx?.dashboardState?.wallets ?? [];
   const beneficiaries = outletCtx?.dashboardState?.beneficiaries ?? [];
+  const realtimeVersion = outletCtx?.realtimeVersion ?? 0;
 
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
@@ -79,6 +78,7 @@ export default function Transactions() {
   const [error, setError] = useState("");
 
   const [selectedTxn, setSelectedTxn] = useState(null);
+  const [selectedIds, setSelectedIds] = useState([]);
   const [exportMessage, setExportMessage] = useState("");
 
   const parsedWalletId = destinationFilter.startsWith("wallet:")
@@ -88,11 +88,18 @@ export default function Transactions() {
     ? Number(destinationFilter.split(":")[1])
     : undefined;
 
+  const prevRealtimeRef = useRef(realtimeVersion);
+
   useEffect(() => {
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      setLoading(true);
-      setError("");
+    const isSilent = prevRealtimeRef.current !== realtimeVersion;
+    prevRealtimeRef.current = realtimeVersion;
+
+    const runFetch = () => {
+      if (!isSilent) {
+        setLoading(true);
+        setError("");
+      }
       transactionsService
         .list({
           search,
@@ -107,25 +114,45 @@ export default function Transactions() {
         })
         .then((res) => {
           if (cancelled) return;
+          setError("");
           setItems(res?.items ?? []);
           setTotal(res?.total ?? 0);
           setTotalPages(res?.totalPages ?? 1);
         })
         .catch((err) => {
-          if (!cancelled) {
+          if (!cancelled && !isSilent) {
             setError(err?.message || "Failed to load transactions.");
           }
         })
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
-    }, 150);
+    };
+
+    if (isSilent) {
+      runFetch();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timer = window.setTimeout(runFetch, 150);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [search, typeFilter, statusFilter, parsedWalletId, parsedBeneficiaryId, dateFrom, dateTo, currentPage]);
+  }, [
+    search,
+    typeFilter,
+    statusFilter,
+    parsedWalletId,
+    parsedBeneficiaryId,
+    dateFrom,
+    dateTo,
+    currentPage,
+    realtimeVersion,
+  ]);
 
   const handleExportCsv = async () => {
     try {
@@ -156,7 +183,7 @@ export default function Transactions() {
         beneficiaryId: parsedBeneficiaryId,
         dateFrom,
         dateTo,
-        filename: "paysplit-statement.pdf",
+        filename: `PaySplit_Statement_${new Date().toISOString().slice(0, 10)}.pdf`,
       });
       setExportMessage("Transaction statement downloaded as PDF.");
       window.setTimeout(() => setExportMessage(""), 3000);
@@ -232,9 +259,9 @@ export default function Transactions() {
         </div>
       )}
 
-      <section className="rounded-2xl border border-[#EAECF0] bg-white p-4 sm:p-6">
-        <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:justify-between">
-          <div className="flex items-center justify-between gap-2">
+      <DataTable
+        title={
+          <div className="flex w-full md:w-auto items-center justify-between gap-2">
             <h2 className="text-sm sm:text-base font-medium text-[#101828]">
               Transaction &amp; Splits History
             </h2>
@@ -256,11 +283,12 @@ export default function Transactions() {
               )}
             </button>
           </div>
-
+        }
+        toolbarContent={
           <div
             className={`${
               mobileFiltersOpen ? "flex" : "hidden"
-            } md:flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5`}
+            } md:flex mt-3.5 flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-end gap-2.5`}
           >
             <div className="relative w-full sm:w-auto">
               <svg
@@ -282,7 +310,7 @@ export default function Transactions() {
                   setCurrentPage(1);
                 }}
                 placeholder="Search"
-                className="min-h-11 md:min-h-0 w-full sm:w-48 rounded-xl border border-[#EAECF0] bg-white py-2 md:py-1.5 pl-8 pr-3 text-base md:text-xs text-[#101828] placeholder:text-[#98A2B3] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+                className="min-h-11 md:min-h-9 w-full sm:w-48 rounded-xl border border-[#EAECF0] bg-white py-2 md:py-1.5 pl-8 pr-3 text-base md:text-xs text-[#101828] placeholder:text-[#98A2B3] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
               />
             </div>
 
@@ -296,7 +324,7 @@ export default function Transactions() {
                 setStatusFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className="min-h-11 md:min-h-0 w-full sm:w-auto rounded-xl border border-[#EAECF0] bg-white px-3 md:px-2.5 py-2 md:py-1.5 text-base md:text-xs text-[#344054] outline-none transition focus:border-[#33A7F5] cursor-pointer"
+              className="min-h-11 md:min-h-9 w-full sm:w-auto rounded-xl border border-[#EAECF0] bg-white px-3 md:px-2.5 py-2 md:py-1.5 text-base md:text-xs text-[#344054] outline-none transition focus:border-[#33A7F5] cursor-pointer"
             >
               <option value="all">All Statuses</option>
               <option value="Success">Success</option>
@@ -314,7 +342,7 @@ export default function Transactions() {
                 setDestinationFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className="min-h-11 md:min-h-0 w-full sm:w-auto rounded-xl border border-[#EAECF0] bg-white px-3 md:px-2.5 py-2 md:py-1.5 text-base md:text-xs text-[#344054] outline-none transition focus:border-[#33A7F5] cursor-pointer"
+              className="min-h-11 md:min-h-9 w-full sm:w-auto rounded-xl border border-[#EAECF0] bg-white px-3 md:px-2.5 py-2 md:py-1.5 text-base md:text-xs text-[#344054] outline-none transition focus:border-[#33A7F5] cursor-pointer"
             >
               <option value="all">All Destinations</option>
               {wallets.map((w) => (
@@ -337,7 +365,7 @@ export default function Transactions() {
                 setDateFrom(e.target.value);
                 setCurrentPage(1);
               }}
-              className="min-h-11 md:min-h-0 w-full sm:w-auto rounded-xl border border-[#EAECF0] bg-white px-3 md:px-2.5 py-2 md:py-1.5 text-base md:text-xs text-[#344054] outline-none transition focus:border-[#33A7F5]"
+              className="min-h-11 md:min-h-9 w-full sm:w-auto rounded-xl border border-[#EAECF0] bg-white px-3 md:px-2.5 py-2 md:py-1.5 text-base md:text-xs text-[#344054] outline-none transition focus:border-[#33A7F5]"
             />
 
             <input
@@ -348,7 +376,7 @@ export default function Transactions() {
                 setDateTo(e.target.value);
                 setCurrentPage(1);
               }}
-              className="min-h-11 md:min-h-0 w-full sm:w-auto rounded-xl border border-[#EAECF0] bg-white px-3 md:px-2.5 py-2 md:py-1.5 text-base md:text-xs text-[#344054] outline-none transition focus:border-[#33A7F5]"
+              className="min-h-11 md:min-h-9 w-full sm:w-auto rounded-xl border border-[#EAECF0] bg-white px-3 md:px-2.5 py-2 md:py-1.5 text-base md:text-xs text-[#344054] outline-none transition focus:border-[#33A7F5]"
             />
 
             <div
@@ -377,212 +405,109 @@ export default function Transactions() {
               ))}
             </div>
           </div>
-        </div>
-
-        {/* Desktop Table */}
-        <div className="mt-4 hidden md:block overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left">
-            <thead>
-              <tr className="bg-[#F9FAFB] text-xs font-medium text-[#667085]">
-                <th className="w-10 rounded-l-lg py-2.5 pl-3">
-                  <input
-                    type="checkbox"
-                    aria-label="Select all transactions"
-                    className="h-3.5 w-3.5 rounded border-gray-300 accent-[#33A7F5]"
-                  />
-                </th>
-                <th className="py-2.5">Reference</th>
-                <th className="py-2.5">Destination</th>
-                <th className="py-2.5">Category</th>
-                <th className="py-2.5">Date</th>
-                <th className="py-2.5">Status</th>
-                <th className="py-2.5 text-right">Amount</th>
-                <th className="w-10 rounded-r-lg py-2.5 pr-3" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F2F4F7] text-xs sm:text-sm">
-              {loading ? (
-                Array.from({ length: 4 }, (_, idx) => (
-                  <tr key={idx}>
-                    <td colSpan={8} className="py-3">
-                      <div className="h-8 animate-pulse rounded-lg bg-gray-100" />
-                    </td>
-                  </tr>
-                ))
-              ) : items.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center">
-                    <p className="text-sm font-semibold text-[#101828]">
-                      No transactions yet
-                    </p>
-                    <p className="mt-1 text-xs text-[#667085]">
-                      Deposits, wallet transfers, and split payouts will appear
-                      here.
-                    </p>
-                  </td>
-                </tr>
-              ) : (
-                items.map((txn) => {
-                  const amountDisplay = getAmountPresentation(txn);
-                  const statusClass =
-                    STATUS_STYLES[txn.status] ?? STATUS_STYLES.Success;
-
-                  return (
-                    <tr
-                      key={txn.id}
-                      onClick={() => setSelectedTxn(txn)}
-                      className="transition hover:bg-[#F9FAFB] cursor-pointer"
-                    >
-                      <td
-                        className="py-3.5 pl-3"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <input
-                          type="checkbox"
-                          aria-label={`Select transaction ${txn.reference}`}
-                          className="h-3.5 w-3.5 rounded border-gray-300 accent-[#33A7F5]"
-                        />
-                      </td>
-                      <td className="py-3.5 font-medium text-[#344054]">
-                        {txn.reference}
-                      </td>
-                      <td className="py-3.5">
-                        <div className="flex items-center gap-2.5">
-                          <DirectionIcon txn={txn} />
-                          <span className="text-[#101828]">{txn.destination}</span>
-                        </div>
-                      </td>
-                      <td className="py-3.5">
-                        <span className="inline-block rounded-md bg-[#F2F4F7] px-2.5 py-1 text-xs font-medium text-[#344054]">
-                          {txn.category}
-                        </span>
-                      </td>
-                      <td className="py-3.5 text-[#667085]">{txn.date}</td>
-                      <td className="py-3.5">
-                        <span
-                          className={`inline-block rounded-md px-2.5 py-0.5 text-xs font-medium ${statusClass}`}
-                        >
-                          {txn.status}
-                        </span>
-                      </td>
-                      <td
-                        className={`py-3.5 text-right font-semibold ${amountDisplay.className}`}
-                      >
-                        {amountDisplay.text}
-                      </td>
-                      <td className="py-3.5 pr-3 text-right text-[#98A2B3]">
-                        &rsaquo;
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Mobile Stacked Cards */}
-        <div className="mt-4 space-y-3 md:hidden">
-          {loading ? (
-            <div className="h-24 animate-pulse rounded-xl bg-gray-100" />
-          ) : items.length === 0 ? (
-            <div className="py-8 text-center">
-              <p className="text-sm font-semibold text-[#101828]">
-                No transactions yet
-              </p>
-            </div>
-          ) : (
-            items.map((txn) => {
+        }
+        tableMinWidth="min-w-[760px]"
+        loading={loading}
+        rows={items}
+        selectable
+        selectedIds={selectedIds}
+        allSelected={items.length > 0 && items.every((t) => selectedIds.includes(t.id))}
+        onToggleAll={() =>
+          setSelectedIds((prev) =>
+            items.length > 0 && items.every((t) => prev.includes(t.id))
+              ? []
+              : items.map((t) => t.id),
+          )
+        }
+        onToggleRow={(id) =>
+          setSelectedIds((prev) =>
+            prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+          )
+        }
+        selectAllLabel="Select all transactions"
+        getRowSelectLabel={(txn) => `Select transaction ${txn.reference}`}
+        onRowClick={(txn) => setSelectedTxn(txn)}
+        showRowChevron
+        emptyTitle="No transactions yet"
+        emptyDescription="Deposits, wallet transfers, and split payouts will appear here."
+        columns={[
+          {
+            key: "reference",
+            header: "Reference",
+            cellClassName: "font-medium text-[#344054] whitespace-nowrap",
+          },
+          {
+            key: "destination",
+            header: "Destination",
+            cellClassName: "text-[#101828]",
+            render: (txn) => (
+              <div className="flex items-center gap-2.5">
+                <DirectionIcon txn={txn} />
+                <span className="truncate">{txn.destination}</span>
+              </div>
+            ),
+          },
+          {
+            key: "category",
+            header: "Category",
+            render: (txn) => <TableCategoryPill>{txn.category}</TableCategoryPill>,
+          },
+          {
+            key: "date",
+            header: "Date",
+            cellClassName: "text-[#667085] whitespace-nowrap",
+          },
+          {
+            key: "status",
+            header: "Status",
+            render: (txn) => <TableStatusPill status={txn.status} />,
+          },
+          {
+            key: "amount",
+            header: "Amount",
+            align: "right",
+            cellClassName: "font-semibold tabular-nums whitespace-nowrap",
+            render: (txn) => {
               const amountDisplay = getAmountPresentation(txn);
-              const statusClass =
-                STATUS_STYLES[txn.status] ?? STATUS_STYLES.Success;
-
-              return (
-                <button
-                  key={txn.id}
-                  type="button"
-                  onClick={() => setSelectedTxn(txn)}
-                  className="w-full rounded-xl border border-[#EAECF0] p-3.5 text-left transition hover:bg-[#F9FAFB]"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <DirectionIcon txn={txn} />
-                      <div>
-                        <p className="text-sm font-medium text-[#101828]">
-                          {txn.destination}
-                        </p>
-                        <p className="text-[11px] text-[#667085]">
-                          {txn.reference}
-                        </p>
-                      </div>
-                    </div>
-                    <span className={`text-sm font-semibold ${amountDisplay.className}`}>
-                      {amountDisplay.text}
-                    </span>
-                  </div>
-                  <div className="mt-2.5 flex items-center justify-between text-xs text-[#667085]">
-                    <span>{txn.date}</span>
-                    <span
-                      className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${statusClass}`}
-                    >
-                      {txn.status}
-                    </span>
-                  </div>
-                </button>
-              );
-            })
-          )}
-        </div>
-
-        {/* Footer & Pagination */}
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#F2F4F7] pt-4 text-xs text-[#667085]">
-          <p>
-            Showing {items.length} of {total} activity entries
-          </p>
-
-          <nav aria-label="Pagination" className="flex items-center gap-1">
+              return <span className={amountDisplay.className}>{amountDisplay.text}</span>;
+            },
+          },
+        ]}
+        renderMobileCard={(txn) => {
+          const amountDisplay = getAmountPresentation(txn);
+          return (
             <button
+              key={txn.id}
               type="button"
-              disabled={currentPage <= 1}
-              onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
-              aria-label="Previous page"
-              className="inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-full text-[#475467] transition hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed cursor-pointer"
+              onClick={() => setSelectedTxn(txn)}
+              className="w-full rounded-xl border border-[#EAECF0] p-3.5 text-left transition hover:bg-[#F9FAFB]"
             >
-              &lsaquo;
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <DirectionIcon txn={txn} />
+                  <div>
+                    <p className="text-sm font-medium text-[#101828]">{txn.destination}</p>
+                    <p className="text-[11px] text-[#667085]">{txn.reference}</p>
+                  </div>
+                </div>
+                <span className={`text-sm font-semibold tabular-nums ${amountDisplay.className}`}>
+                  {amountDisplay.text}
+                </span>
+              </div>
+              <div className="mt-2.5 flex items-center justify-between text-xs text-[#667085]">
+                <span>{txn.date}</span>
+                <TableStatusPill status={txn.status} />
+              </div>
             </button>
-
-            {Array.from({ length: totalPages }, (_, idx) => idx + 1).map(
-              (pageNum) => (
-                <button
-                  key={pageNum}
-                  type="button"
-                  onClick={() => setCurrentPage(pageNum)}
-                  aria-current={pageNum === currentPage ? "page" : undefined}
-                  className={`inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-full text-xs font-medium transition cursor-pointer ${
-                    pageNum === currentPage
-                      ? "bg-[#101828] text-white"
-                      : "text-[#667085] hover:bg-gray-100"
-                  }`}
-                >
-                  {pageNum}
-                </button>
-              ),
-            )}
-
-            <button
-              type="button"
-              disabled={currentPage >= totalPages}
-              onClick={() =>
-                setCurrentPage((prev) => Math.min(totalPages, prev + 1))
-              }
-              aria-label="Next page"
-              className="inline-flex h-11 w-11 md:h-7 md:w-7 items-center justify-center rounded-full text-[#475467] transition hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed cursor-pointer"
-            >
-              &rsaquo;
-            </button>
-          </nav>
-        </div>
-      </section>
+          );
+        }}
+        footerSummary={`Showing ${items.length} of ${total} activity entries`}
+        pagination={{
+          page: currentPage,
+          totalPages,
+          onPageChange: setCurrentPage,
+        }}
+      />
 
       <TransactionDetailsDrawer
         transaction={selectedTxn}

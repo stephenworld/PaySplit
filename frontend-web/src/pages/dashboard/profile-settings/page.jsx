@@ -258,7 +258,7 @@ export default function Profile() {
       <div className="grid grid-cols-1 gap-5 rounded-3xl border border-[#EAECF0] bg-white p-4 sm:p-5 lg:grid-cols-12">
         <div className="lg:col-span-4">
           <ProfileSidebar
-            user={profileUser}
+            user={{ ...profileUser, ...dashboardState.user }}
             sharedPaystackAccount={dashboardState.sharedPaystackAccount}
             wallets={dashboardState.wallets}
             uploadingPhoto={uploadingPhoto}

@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useOutletContext, useSearchParams } from "react-router";
+import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router";
+import DataTable, {
+  TableCategoryPill,
+  TableStatusPill,
+} from "../../../components/DataTable";
 import Modal from "../../../components/Modal";
 import { AuthAlert, AuthSubmitButton } from "../../../components/auth/AuthFormFields";
 import ConfigurePartitionsModal from "../../../components/dashboard/ConfigurePartitionsModal";
@@ -9,12 +13,14 @@ import {
   SalaryPartitionCard,
 } from "../../../components/dashboard/DashboardCharts";
 import DashboardHero from "../../../components/dashboard/DashboardHero";
+import { WalletIcon } from "../../../components/dashboard/destinations/WalletViews";
 import TransactionDetailsDrawer from "../../../components/dashboard/transactions/TransactionDetailsDrawer";
 import { paymentsService } from "../../../services/paymentsService";
 import { transactionsService } from "../../../services/transactionsService";
 import {
   computeSplitSummary,
   formatNaira,
+  WALLET_ACCENT_STYLES,
 } from "../dashboardData";
 
 const ACTIVITY_TABS = [
@@ -24,12 +30,15 @@ const ACTIVITY_TABS = [
 ];
 
 export default function DashboardHome() {
+  const navigate = useNavigate();
   const {
     dashboardState,
     banks,
     searchQuery,
     setSearchQuery,
     cashFlowPeriod,
+    cashFlowRefreshing = false,
+    cashFlowError = "",
     changeCashFlowPeriod,
     refreshDashboard,
     addWallet,
@@ -39,12 +48,19 @@ export default function DashboardHome() {
     recordSalaryDeposit,
     markNotificationRead,
     markAllNotificationsRead,
+    notificationFeed,
+    unreadNotificationsCount = 0,
+    notificationsLoading = false,
+    notificationsError = "",
+    reloadNotifications,
   } = useOutletContext();
 
   const [hideBalance, setHideBalance] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const [activityTab, setActivityTab] = useState("all");
   const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [onboardingChecklistOpen, setOnboardingChecklistOpen] = useState(false);
+  const [selectedActivityIds, setSelectedActivityIds] = useState([]);
   const [partitionWizardOpen, setPartitionWizardOpen] = useState(false);
   const effectivePartitionWizardOpen =
     partitionWizardOpen || searchParams.get("setup") === "partitions";
@@ -95,13 +111,29 @@ export default function DashboardHome() {
     beneficiaries,
     splitRules,
     recentActivities,
-    cashFlowSeries,
+    cashFlowSeries = [],
+    cashFlowTotal = 0,
+    cashFlowDeltaPercent = null,
+    cashFlowDeltaLabel = "from last month",
+    cashFlowRangeLabel = "",
+    allocationBreakdown = [],
     notifications,
   } = dashboardState;
 
   const isKycApproved = Boolean(
     user?.kycStatus === "approved" || user?.onboardingCompleted,
   );
+  const onboardingCompletedCount =
+    1 + (isKycApproved ? 1 : 0) + (partitionsConfigured ? 1 : 0);
+  const onboardingPercent =
+    onboardingCompletedCount >= 3
+      ? 100
+      : onboardingCompletedCount === 2
+        ? 67
+        : 34;
+  const onboardingRingCircumference = 2 * Math.PI * 22;
+  const onboardingRingDashOffset =
+    onboardingRingCircumference * (1 - onboardingPercent / 100);
   const isDedicatedMode = Boolean(sharedPaystackAccount?.dedicatedEnabled);
   const hasPersonalDva = Boolean(user?.accountNumber && (user?.dvaStatus === "active" || isDedicatedMode));
   const receivingAccountNumber = hasPersonalDva
@@ -142,6 +174,28 @@ export default function DashboardHome() {
       return matchesTab && matchesQuery;
     });
   }, [recentActivities, activityTab, searchQuery]);
+
+  const visibleActivities = useMemo(
+    () => filteredActivities.slice(0, 5),
+    [filteredActivities],
+  );
+  const allVisibleSelected =
+    visibleActivities.length > 0 &&
+    visibleActivities.every((item) => selectedActivityIds.includes(item.id));
+
+  const toggleSelectAllActivities = () => {
+    if (allVisibleSelected) {
+      setSelectedActivityIds([]);
+    } else {
+      setSelectedActivityIds(visibleActivities.map((item) => item.id));
+    }
+  };
+
+  const toggleActivitySelection = (id) => {
+    setSelectedActivityIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
 
   const showNotice = (message) => {
     setStatusNotice(message);
@@ -303,7 +357,11 @@ export default function DashboardHome() {
     <div className="pb-12">
       <DashboardHero
         user={user}
-        notifications={notifications}
+        notifications={notificationFeed ?? notifications ?? []}
+        unreadCount={unreadNotificationsCount}
+        notificationsLoading={notificationsLoading}
+        notificationsError={notificationsError}
+        onReloadNotifications={reloadNotifications}
         onMarkNotificationRead={markNotificationRead}
         onMarkAllNotificationsRead={markAllNotificationsRead}
         onExport={handleExport}
@@ -342,17 +400,12 @@ export default function DashboardHome() {
         {/* Setup / Onboarding Banner */}
         {(!user.onboardingCompleted || !partitionsConfigured) && (
           <>
-            {/* Compact Mobile Onboarding Card matching mobile mockup */}
-            <section className="md:hidden space-y-2.5">
-              <Link
-                to={!user.onboardingCompleted ? "/dashboard/onboarding" : "#"}
-                onClick={(e) => {
-                  if (user.onboardingCompleted) {
-                    e.preventDefault();
-                    setPartitionWizardOpen(true);
-                  }
-                }}
-                className="flex min-h-14 items-center justify-between gap-3 rounded-2xl border border-[#EAECF0] bg-white px-4 py-3.5 transition hover:border-[#33A7F5]/40"
+            {/* Compact Mobile Onboarding Card */}
+            <section className="md:hidden">
+              <button
+                type="button"
+                onClick={() => setOnboardingChecklistOpen(true)}
+                className="flex min-h-14 w-full items-center justify-between gap-3 rounded-2xl border border-[#EAECF0] bg-white px-4 py-3.5 text-left transition hover:border-[#33A7F5]/40 cursor-pointer"
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D1E9FF] bg-[#EFF8FF] text-[#33A7F5]">
@@ -392,24 +445,14 @@ export default function DashboardHome() {
                               user.kycStatus === "reverification_required"
                             ? user.kycRejectionReason ||
                               "Verification needs attention. Review feedback and resubmit."
-                            : "Verify your account to unlock automated salary splitting"}
+                            : "Verify your account to unlock splitting and get a dedicated account number"}
                     </p>
                   </div>
                 </div>
                 <span className="text-lg text-[#33A7F5] shrink-0" aria-hidden="true">
                   &rsaquo;
                 </span>
-              </Link>
-
-              {!user.onboardingCompleted && !partitionsConfigured && (
-                <button
-                  type="button"
-                  onClick={() => setPartitionWizardOpen(true)}
-                  className="flex min-h-11 w-full items-center justify-center rounded-xl border border-[#33A7F5]/45 bg-white px-4 text-xs font-medium text-[#33A7F5] transition hover:bg-[#EFF8FF] cursor-pointer"
-                >
-                  Configure Salary Partitions
-                </button>
-              )}
+              </button>
             </section>
 
             {/* Desktop Onboarding Banner */}
@@ -453,38 +496,29 @@ export default function DashboardHome() {
                             user.kycStatus === "reverification_required"
                           ? user.kycRejectionReason ||
                             "Your identity verification requires updated information."
-                          : "Verify your account to unlock automated salary splitting"}
+                          : "Verify your account to unlock splitting and get a dedicated account number"}
                   </p>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setPartitionWizardOpen(true)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#33A7F5]/50 bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-[#33A7F5] transition hover:bg-[#EFF8FF] cursor-pointer"
-                >
-                  Configure Partitions
-                </button>
-
-                {!user.onboardingCompleted && (
-                  <Link
-                    to="/dashboard/onboarding"
-                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#33A7F5] px-5 py-2.5 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5]"
-                  >
-                    <span>
-                      {user.kycStatus === "pending_review"
-                        ? "View KYC Status"
-                        : user.kycStatus === "rejected" ||
-                            user.kycStatus === "action_required" ||
-                            user.kycStatus === "reverification_required"
-                          ? "Resubmit KYC"
-                          : "Complete Onboarding"}
-                    </span>
-                    <span aria-hidden="true">&rarr;</span>
-                  </Link>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => setOnboardingChecklistOpen(true)}
+                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#33A7F5] px-5 py-2.5 text-xs sm:text-sm font-medium text-white transition hover:bg-[#2696e3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#33A7F5] cursor-pointer"
+              >
+                <span>
+                  {user.onboardingCompleted
+                    ? "Complete Setup"
+                    : user.kycStatus === "pending_review"
+                      ? "View KYC Status"
+                      : user.kycStatus === "rejected" ||
+                          user.kycStatus === "action_required" ||
+                          user.kycStatus === "reverification_required"
+                        ? "Resubmit KYC"
+                        : "Complete Onboarding"}
+                </span>
+                <span aria-hidden="true">&rarr;</span>
+              </button>
             </section>
           </>
         )}
@@ -834,7 +868,7 @@ export default function DashboardHome() {
             {/* Split Allocation */}
             <Link
               to="/dashboard/split-rules"
-              className="group rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_90%_18%,rgba(51,167,245,0.08),transparent_55%)] bg-white p-4 sm:p-5 transition hover:border-[#33A7F5]/40"
+              className="group rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_92%_16%,rgba(51,167,245,0.12),#FFFFFF_66%)] p-4 sm:p-5 transition hover:border-[#33A7F5]/40"
             >
               <div className="flex items-center justify-between text-xs sm:text-sm font-medium text-[#344054]">
                 <span>Split Allocation</span>
@@ -850,12 +884,12 @@ export default function DashboardHome() {
               <div className="mt-2.5 flex items-center justify-between text-xs text-[#667085]">
                 <span>
                   {splitSummary.activeRules.length > 0
-                    ? `${splitSummary.activeRules.length} active rule${splitSummary.activeRules.length === 1 ? "" : "s"}`
+                    ? `${splitSummary.activeRules.length} Split running`
                     : "No set rule"}
                 </span>
                 <span className="font-medium text-[#12B76A]">
                   {splitSummary.allocationPercent > 0
-                    ? `↑ ${splitSummary.allocationPercent}%`
+                    ? `↑ ${splitSummary.allocationPercent}% of Salary`
                     : "↑ -"}
                 </span>
               </div>
@@ -864,7 +898,7 @@ export default function DashboardHome() {
             {/* Total in Wallets */}
             <Link
               to="/dashboard/destinations"
-              className="group rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_90%_18%,rgba(51,167,245,0.08),transparent_55%)] bg-white p-4 sm:p-5 transition hover:border-[#33A7F5]/40"
+              className="group rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_92%_16%,rgba(51,167,245,0.12),#FFFFFF_66%)] p-4 sm:p-5 transition hover:border-[#33A7F5]/40"
             >
               <div className="flex items-center justify-between text-xs sm:text-sm font-medium text-[#344054]">
                 <span>Total in Wallets</span>
@@ -881,7 +915,7 @@ export default function DashboardHome() {
                 <span className="text-[#667085]">Active wallets</span>
                 <span className="font-medium text-[#101828]">
                   {wallets.length > 0
-                    ? `${wallets.length} active`
+                    ? `${wallets.length} Target wallet${wallets.length === 1 ? "" : "s"}`
                     : "No wallet created"}
                 </span>
               </div>
@@ -890,7 +924,7 @@ export default function DashboardHome() {
             {/* Expected Next Split Run */}
             <Link
               to="/dashboard/analytics"
-              className="group rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_90%_18%,rgba(51,167,245,0.08),transparent_55%)] bg-white p-4 sm:p-5 transition hover:border-[#33A7F5]/40"
+              className="group rounded-2xl border border-[#EAECF0] bg-[radial-gradient(circle_at_92%_16%,rgba(51,167,245,0.12),#FFFFFF_66%)] p-4 sm:p-5 transition hover:border-[#33A7F5]/40"
             >
               <div className="flex items-center justify-between text-xs sm:text-sm font-medium text-[#344054]">
                 <span>Expected Next Split Run</span>
@@ -925,14 +959,19 @@ export default function DashboardHome() {
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <div className="order-2 lg:order-1 lg:col-span-8">
             <CashFlowCard
-              totalAmount={
-                salaryIncome.monthlySalary > 0
-                  ? salaryIncome.monthlySalary
-                  : totalInWallets
-              }
+              totalAmount={cashFlowTotal}
+              splitAllocation={splitAllocation}
+              monthlySalary={salaryIncome.monthlySalary}
+              deltaPercent={cashFlowDeltaPercent}
+              deltaLabel={cashFlowDeltaLabel}
+              rangeLabel={cashFlowRangeLabel}
               dateRange={cashFlowPeriod}
               onDateRangeChange={changeCashFlowPeriod}
               series={cashFlowSeries}
+              allocationBreakdown={allocationBreakdown}
+              refreshing={cashFlowRefreshing}
+              error={cashFlowError}
+              onRetry={() => changeCashFlowPeriod(cashFlowPeriod)}
             />
           </div>
           <div className="order-1 lg:order-2 lg:col-span-4">
@@ -950,167 +989,140 @@ export default function DashboardHome() {
         {/* Bottom Row: Recent Activity & Wallets */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Recent Activity & Splits */}
-          <section className="lg:col-span-8 rounded-2xl border border-[#EAECF0] bg-white p-5 sm:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-sm sm:text-base font-medium text-[#344054]">
-                Recent Activity &amp; Splits
-              </h2>
-
-              <div className="flex w-full sm:w-auto flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
-                <div className="relative w-full sm:w-auto">
-                  <svg
-                    className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#98A2B3]"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                    aria-hidden="true"
-                  >
-                    <circle cx="11" cy="11" r="7" />
-                    <path strokeLinecap="round" d="M20 20l-3.5-3.5" />
-                  </svg>
-                  <input
-                    id="dashboard-activity-search"
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search"
-                    className="min-h-11 md:min-h-0 w-full sm:w-44 rounded-xl border border-[#EAECF0] bg-white py-2 md:py-1.5 pl-8 pr-3 text-base md:text-xs text-[#101828] placeholder:text-[#98A2B3] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
-                  />
-                </div>
-
-                <div
-                  role="tablist"
-                  aria-label="Activity filter"
-                  className="inline-flex max-w-full overflow-x-auto rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs no-scrollbar"
+          <DataTable
+            title="Recent Activity & Splits"
+            className="lg:col-span-8"
+            searchId="dashboard-activity-search"
+            searchValue={searchQuery}
+            onSearchChange={setSearchQuery}
+            tabs={ACTIVITY_TABS}
+            activeTab={activityTab}
+            onTabChange={setActivityTab}
+            tabsAriaLabel="Activity filter"
+            tableMinWidth="min-w-[580px]"
+            selectable
+            selectedIds={selectedActivityIds}
+            allSelected={allVisibleSelected}
+            onToggleAll={toggleSelectAllActivities}
+            onToggleRow={toggleActivitySelection}
+            selectAllLabel="Select all activities"
+            getRowSelectLabel={(item) => `Select ${item.destination}`}
+            rows={visibleActivities}
+            onRowClick={(item) => setSelectedTxn(item)}
+            showRowChevron
+            emptyTitle="No activity yet"
+            emptyDescription="Activities will be displayed here."
+            columns={[
+              {
+                key: "destination",
+                header: "Destination / Rule",
+                cellClassName: "font-medium text-[#101828]",
+                render: (item) => {
+                  const isInflow =
+                    item.direction === "inflow" ||
+                    item.type === "inflow" ||
+                    (Number(item.amount) > 0 && item.destinationType === "Salary Inflow");
+                  return (
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] ${
+                          isInflow
+                            ? "bg-[#ECFDF3] text-[#12B76A]"
+                            : "bg-[#EFF8FF] text-[#33A7F5]"
+                        }`}
+                      >
+                        {isInflow ? "↓" : "↑"}
+                      </span>
+                      <span className="truncate">{item.destination}</span>
+                    </div>
+                  );
+                },
+              },
+              {
+                key: "category",
+                header: "Category",
+                render: (item) => <TableCategoryPill>{item.category}</TableCategoryPill>,
+              },
+              {
+                key: "date",
+                header: "Date",
+                cellClassName: "text-[#667085] whitespace-nowrap",
+              },
+              {
+                key: "status",
+                header: "Status",
+                render: (item) => <TableStatusPill status={item.status} />,
+              },
+              {
+                key: "amount",
+                header: "Amount",
+                align: "right",
+                cellClassName: "font-semibold tabular-nums whitespace-nowrap",
+                render: (item) => {
+                  const isInflow =
+                    item.direction === "inflow" ||
+                    item.type === "inflow" ||
+                    (Number(item.amount) > 0 && item.destinationType === "Salary Inflow");
+                  return (
+                    <span className={isInflow ? "text-[#12B76A]" : "text-[#33A7F5]"}>
+                      {isInflow ? "+" : "-"}
+                      {formatNaira(Math.abs(Number(item.amount) || 0), { decimals: 0 })}
+                    </span>
+                  );
+                },
+              },
+            ]}
+            renderMobileCard={(item) => {
+              const isInflow =
+                item.direction === "inflow" ||
+                item.type === "inflow" ||
+                (Number(item.amount) > 0 && item.destinationType === "Salary Inflow");
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSelectedTxn(item)}
+                  className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border border-[#EAECF0] p-3.5 text-left transition hover:bg-[#F9FAFB]"
                 >
-                  {ACTIVITY_TABS.map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={activityTab === tab.id}
-                      onClick={() => setActivityTab(tab.id)}
-                      className={`min-h-9 md:min-h-0 whitespace-nowrap rounded-lg px-3 md:px-2.5 py-1.5 md:py-1 transition cursor-pointer ${
-                        activityTab === tab.id
-                          ? "bg-white font-medium text-[#101828] shadow-xs"
-                          : "text-[#667085] hover:text-[#101828]"
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-[#101828]">
+                      {item.destination}
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#667085]">
+                      {item.category} &middot; {item.date}
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p
+                      className={`text-sm font-semibold tabular-nums ${
+                        isInflow ? "text-[#12B76A]" : "text-[#33A7F5]"
                       }`}
                     >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Mobile Stacked Activity Cards (< md) */}
-            <div className="mt-4 space-y-2.5 md:hidden">
-              {filteredActivities.length === 0 ? (
-                <div className="py-10 text-center">
-                  <p className="text-sm font-semibold text-[#101828]">
-                    No activity yet
-                  </p>
-                  <p className="mt-1 text-xs text-[#667085]">
-                    Activities will be displayed here.
-                  </p>
-                </div>
-              ) : (
-                filteredActivities.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSelectedTxn(item)}
-                    className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border border-[#EAECF0] p-3.5 text-left transition hover:bg-[#F9FAFB]"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-[#101828]">
-                        {item.destination}
-                      </p>
-                      <p className="mt-0.5 text-xs text-[#667085]">
-                        {item.category} &middot; {item.date}
-                      </p>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <p className="text-sm font-semibold text-[#101828]">
-                        {formatNaira(item.amount, { decimals: 0 })}
-                      </p>
-                      <span className="mt-0.5 inline-block rounded-full bg-[#ECFDF3] px-2 py-0.5 text-[11px] font-medium text-[#027A48]">
-                        {item.status}
-                      </span>
-                    </div>
-                  </button>
-                ))
-              )}
-            </div>
-
-            <div className="mt-4 hidden md:block overflow-x-auto">
-              <table className="w-full min-w-[520px] text-left">
-                <thead>
-                  <tr className="rounded-lg bg-[#F9FAFB] text-xs font-medium text-[#667085]">
-                    <th className="w-9 rounded-l-lg py-2.5 pl-3">
-                      <input
-                        type="checkbox"
-                        aria-label="Select all activities"
-                        className="h-3.5 w-3.5 rounded border-gray-300 accent-[#33A7F5]"
-                      />
-                    </th>
-                    <th className="py-2.5">Destination / Rule</th>
-                    <th className="py-2.5">Category</th>
-                    <th className="py-2.5">Date</th>
-                    <th className="py-2.5">Status</th>
-                    <th className="rounded-r-lg py-2.5 pr-3 text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredActivities.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-12 text-center">
-                        <p className="text-sm font-semibold text-[#101828]">
-                          No activity yet
-                        </p>
-                        <p className="mt-1 text-xs text-[#667085]">
-                          Activities will be displayed here.
-                        </p>
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredActivities.map((item) => (
-                      <tr
-                        key={item.id}
-                        onClick={() => setSelectedTxn(item)}
-                        className="border-b border-[#F2F4F7] text-xs sm:text-sm text-[#344054] last:border-b-0 hover:bg-[#F9FAFB] cursor-pointer"
-                      >
-                        <td
-                          className="py-3 pl-3"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <input
-                            type="checkbox"
-                            aria-label={`Select ${item.destination}`}
-                            className="h-3.5 w-3.5 rounded border-gray-300 accent-[#33A7F5]"
-                          />
-                        </td>
-                        <td className="py-3 font-medium text-[#101828]">
-                          {item.destination}
-                        </td>
-                        <td className="py-3 text-[#667085]">{item.category}</td>
-                        <td className="py-3 text-[#667085]">{item.date}</td>
-                        <td className="py-3">
-                          <span className="rounded-full bg-[#ECFDF3] px-2 py-0.5 text-[11px] font-medium text-[#027A48]">
-                            {item.status}
-                          </span>
-                        </td>
-                        <td className="py-3 pr-3 text-right font-medium text-[#101828]">
-                          {formatNaira(item.amount, { decimals: 0 })}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
+                      {isInflow ? "+" : "-"}
+                      {formatNaira(Math.abs(Number(item.amount) || 0), { decimals: 0 })}
+                    </p>
+                    <TableStatusPill status={item.status} className="mt-0.5" />
+                  </div>
+                </button>
+              );
+            }}
+            footerSummary={
+              filteredActivities.length > 0
+                ? `Showing ${visibleActivities.length} of ${filteredActivities.length} activity entries`
+                : null
+            }
+            footerAction={
+              filteredActivities.length > 0 ? (
+                <Link
+                  to="/dashboard/transactions"
+                  className="font-medium text-[#33A7F5] hover:underline"
+                >
+                  View Full Ledger &rsaquo;
+                </Link>
+              ) : null
+            }
+          />
 
           {/* Wallets Panel */}
           <section className="lg:col-span-4 flex flex-col rounded-2xl border border-[#EAECF0] bg-white p-5 sm:p-6">
@@ -1145,28 +1157,48 @@ export default function DashboardHome() {
               </div>
             ) : (
               <div className="mt-4 flex flex-1 flex-col justify-between gap-4">
-                <ul className="space-y-2.5">
-                  {wallets.slice(0, 4).map((wallet) => (
-                    <li key={wallet.id}>
-                      <Link
-                        to="/dashboard/destinations"
-                        className="flex items-center justify-between rounded-xl border border-[#EAECF0] px-3.5 py-2.5 transition hover:border-[#33A7F5]/40"
-                      >
-                        <div>
-                          <p className="text-sm font-medium text-[#101828]">
-                            {wallet.name}
-                          </p>
-                          <p className="text-xs text-[#667085]">
-                            {wallet.category}
-                          </p>
-                        </div>
-                        <span className="text-sm font-semibold text-[#101828]">
-                          {formatNaira(wallet.balance, { decimals: 0 })}
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
+                <ul className="space-y-3">
+                  {wallets.slice(0, 3).map((wallet) => {
+                    const accent = wallet.accent || "green";
+                    const theme = WALLET_ACCENT_STYLES[accent] || WALLET_ACCENT_STYLES.green;
+                    return (
+                      <li key={wallet.id}>
+                        <Link
+                          to="/dashboard/destinations"
+                          className={`flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 transition hover:shadow-xs ${theme.card}`}
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span
+                              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${theme.icon}`}
+                            >
+                              <WalletIcon accent={accent} />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-[#101828]">
+                                {wallet.name}
+                              </p>
+                              <p className="truncate text-xs text-[#667085]">
+                                {wallet.category}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-sm sm:text-base font-semibold text-[#101828]">
+                            {formatNaira(wallet.balance, { decimals: 0 })}
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
                 </ul>
+
+                {wallets.length > 3 && (
+                  <Link
+                    to="/dashboard/destinations"
+                    className="text-center text-xs font-medium text-[#33A7F5] hover:underline"
+                  >
+                    View all {wallets.length} wallets &rsaquo;
+                  </Link>
+                )}
 
                 <button
                   type="button"
@@ -1180,6 +1212,145 @@ export default function DashboardHome() {
           </section>
         </div>
       </div>
+
+      {/* Complete Onboarding Checklist Popover Modal */}
+      <Modal
+        isOpen={onboardingChecklistOpen}
+        onClose={() => setOnboardingChecklistOpen(false)}
+        showCloseButton={false}
+        containerClassName="items-start justify-end pt-14 sm:pt-16 sm:pr-6 lg:pr-10"
+        ariaLabel="Complete Onboarding Checklist"
+        className="max-w-[390px] p-5 sm:p-6"
+      >
+        <div className="flex items-center justify-between border-b border-[#F2F4F7] pb-3.5">
+          <span className="text-xs font-medium text-[#344054]">
+            Complete Onboarding
+          </span>
+          <button
+            type="button"
+            onClick={() => setOnboardingChecklistOpen(false)}
+            aria-label="Close onboarding checklist"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#667085] transition hover:bg-gray-100 hover:text-[#101828] cursor-pointer"
+          >
+            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div className="mt-4 flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold leading-snug text-[#101828]">
+              Complete your account setup
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-[#667085]">
+              Verify your account to upgrade to Tier 2. Unlock splitting and get a dedicated account number.
+            </p>
+          </div>
+
+          <div className="relative h-14 w-14 shrink-0">
+            <svg viewBox="0 0 56 56" className="h-full w-full -rotate-90" aria-hidden="true">
+              <circle
+                cx="28"
+                cy="28"
+                r="22"
+                fill="none"
+                stroke="#EFF8FF"
+                strokeWidth="5"
+              />
+              <circle
+                cx="28"
+                cy="28"
+                r="22"
+                fill="none"
+                stroke="#33A7F5"
+                strokeWidth="5"
+                strokeLinecap="round"
+                strokeDasharray={onboardingRingCircumference}
+                strokeDashoffset={onboardingRingDashOffset}
+              />
+            </svg>
+            <span className="absolute inset-0 flex items-center justify-center text-xs font-semibold text-[#101828]">
+              {onboardingPercent}%
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-5 space-y-2.5">
+          {/* Step 1: Signup Account */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EAECF0] px-3.5 py-3">
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-medium text-[#101828]">
+                Signup Account
+              </p>
+              <p className="text-[11px] text-[#667085]">
+                Create your Paysplit account
+              </p>
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#ECFDF3] px-2.5 py-1 text-[11px] font-medium text-[#027A48]">
+              <span aria-hidden="true">✓</span> Done
+            </span>
+          </div>
+
+          {/* Step 2: Complete KYC */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EAECF0] px-3.5 py-3">
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-medium text-[#101828]">
+                Complete KYC
+              </p>
+              <p className="text-[11px] text-[#667085]">
+                {user.kycStatus === "pending_review"
+                  ? "Compliance review in progress"
+                  : "Verify using a government-issued ID"}
+              </p>
+            </div>
+            {isKycApproved ? (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#ECFDF3] px-2.5 py-1 text-[11px] font-medium text-[#027A48]">
+                <span aria-hidden="true">✓</span> Done
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setOnboardingChecklistOpen(false);
+                  navigate("/dashboard/onboarding");
+                }}
+                className="min-h-8 shrink-0 rounded-lg bg-[#33A7F5] px-3 py-1 text-xs font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+              >
+                {user.kycStatus === "pending_review" ? "Status" : "Start"}
+              </button>
+            )}
+          </div>
+
+          {/* Step 3: Setup Checklist */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EAECF0] px-3.5 py-3">
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-medium text-[#101828]">
+                Setup Checklist
+              </p>
+              <p className="text-[11px] text-[#667085]">
+                Add salary source and set your first rule.
+              </p>
+            </div>
+            {partitionsConfigured ? (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#ECFDF3] px-2.5 py-1 text-[11px] font-medium text-[#027A48]">
+                <span aria-hidden="true">✓</span> Done
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setOnboardingChecklistOpen(false);
+                  setPartitionWizardOpen(true);
+                }}
+                className="min-h-8 shrink-0 rounded-lg bg-[#33A7F5] px-3 py-1 text-xs font-medium text-white transition hover:bg-[#2696e3] cursor-pointer"
+              >
+                Start
+              </button>
+            )}
+          </div>
+        </div>
+      </Modal>
 
       {/* Create Wallet Modal */}
       <CreateWalletModal
