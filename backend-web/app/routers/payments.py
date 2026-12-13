@@ -14,6 +14,7 @@ from ..services.paystack_service import (
     provision_user_dva,
     verify_checkout_transaction_remote,
 )
+from ..services.realtime_service import publish_user_event
 
 router = APIRouter(prefix="/payments", tags=["payments"])
 
@@ -54,6 +55,7 @@ def provision_dedicated_virtual_account(
             "SELECT * FROM users WHERE id = ?",
             (current_user["id"],),
         ).fetchone()
+    publish_user_event(int(current_user["id"]), "kyc.updated", data={"source": "dva_provision"})
     return {"user": serialize_user(updated_user), "dva": dva_result}
 
 
@@ -114,7 +116,26 @@ def verify_paystack_payment(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="This payment reference belongs to another account.",
                     )
-            return process_successful_charge(conn, charge_data)
+            charge_result = process_successful_charge(conn, charge_data)
+        if not charge_result.get("alreadyProcessed"):
+            publish_user_event(
+                user_id,
+                "payment.received",
+                data={
+                    "reference": charge_result.get("reference"),
+                    "amount": charge_result.get("amount"),
+                    "executionId": charge_result.get("executionId"),
+                },
+            )
+            publish_user_event(
+                user_id,
+                "split.executed",
+                data={
+                    "executionId": charge_result.get("executionId"),
+                    "reference": charge_result.get("reference"),
+                },
+            )
+        return charge_result
 
     now_iso = utc_iso()
     with db_session() as conn:

@@ -25,11 +25,16 @@ from ..schemas import (
 )
 from ..security import get_current_user
 from ..services.email_service import dispatch_event_email
+from ..services.notifications_service import (
+    create_admin_notifications,
+    create_notification,
+)
 from ..services.kyc_service import (
     verify_biometric_liveness,
     verify_nigeria_identity,
 )
 from ..services.paystack_service import provision_user_dva
+from ..services.realtime_service import publish_user_event
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
 
@@ -109,6 +114,7 @@ def update_profile_basics(
             (current_user["id"],),
         ).fetchone()
 
+    publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "profile_basics"})
     return {"user": serialize_user(updated)}
 
 
@@ -132,6 +138,7 @@ def update_onboarding_progress(
             (current_user["id"],),
         ).fetchone()
 
+    publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "profile_basics"})
     return {"user": serialize_user(updated)}
 
 
@@ -301,10 +308,21 @@ async def upload_international_identity_document(
         conn.execute(
             """
             UPDATE notifications
-            SET message = 'Your identity document is under compliance review.'
+            SET title = 'KYC Pending Review',
+                event_type = 'kyc.updated',
+                message = 'Your identity document is under compliance review.'
             WHERE user_id = ? AND action_path = '/dashboard/onboarding'
             """,
             (user_id,),
+        )
+        create_admin_notifications(
+            conn,
+            title="New KYC Submission",
+            event_type="kyc.updated",
+            message=f"{current_user['email']} submitted an international {method} document for review.",
+            action_label="Review KYC",
+            action_path=f"/admin/users/{user_id}",
+            created_at=now_iso,
         )
         dispatch_event_email(
             conn,
@@ -323,6 +341,7 @@ async def upload_international_identity_document(
             (user_id,),
         ).fetchone()
 
+    publish_user_event(int(user_id), "kyc.updated", data={"kycStatus": "pending_review"})
     return {
         "user": serialize_user(updated_user),
         "document": serialize_kyc_document(doc_row),
@@ -378,6 +397,7 @@ def resubmit_kyc(current_user: dict = Depends(get_current_user)):
             "SELECT * FROM users WHERE id = ?",
             (current_user["id"],),
         ).fetchone()
+    publish_user_event(int(current_user["id"]), "kyc.updated", data={"kycStatus": "in_progress"})
     return {"user": serialize_user(updated)}
 
 
@@ -444,6 +464,16 @@ def complete_liveness_verification(
             """,
             (user_id,),
         )
+        create_notification(
+            conn,
+            user_id=user_id,
+            title="KYC Approved",
+            event_type="kyc.updated",
+            message="Your identity & live face verification is approved. Salary splitting is unlocked.",
+            action_label="Configure Splits",
+            action_path="/dashboard/split-rules",
+            created_at=now_iso,
+        )
         dva_result = None
         if config.is_dedicated_dva_enabled():
             dva_result = provision_user_dva(
@@ -470,6 +500,7 @@ def complete_liveness_verification(
             is_mandatory=True,
         )
 
+    publish_user_event(int(user_id), "kyc.updated", data={"kycStatus": "approved"})
     return {
         "user": serialize_user(updated),
         "dva": dva_result,

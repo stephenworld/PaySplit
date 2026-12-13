@@ -23,6 +23,7 @@ from ..services.ledger_service import (
     record_balanced_journal,
     save_idempotent_response,
 )
+from ..services.realtime_service import publish_user_event
 
 router = APIRouter(tags=["destinations"])
 
@@ -115,6 +116,7 @@ def create_wallet(
             (cursor.lastrowid,),
         ).fetchone()
 
+    publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "wallets"})
     return {"wallet": serialize_wallet(created)}
 
 
@@ -172,6 +174,7 @@ def update_wallet(
             (wallet_id,),
         ).fetchone()
 
+    publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "wallets"})
     return {"wallet": serialize_wallet(updated)}
 
 
@@ -205,6 +208,7 @@ def delete_wallet(
                 detail="Cannot delete a wallet while it has pending transactions.",
             )
         conn.execute("DELETE FROM wallets WHERE id = ?", (wallet_id,))
+    publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "wallets"})
     return {"deleted": True}
 
 
@@ -349,6 +353,7 @@ def move_wallet_funds(
             resource_id=txn_id,
         )
 
+    publish_user_event(user_id, "data.changed", data={"resource": "wallets", "transactionId": txn_id})
     return result_payload
 
 
@@ -413,6 +418,7 @@ def create_beneficiary(
             (cursor.lastrowid,),
         ).fetchone()
 
+    publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "beneficiaries"})
     return {"beneficiary": serialize_beneficiary(created)}
 
 
@@ -498,6 +504,7 @@ def update_beneficiary(
             (beneficiary_id,),
         ).fetchone()
 
+    publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "beneficiaries"})
     return {"beneficiary": serialize_beneficiary(updated)}
 
 
@@ -526,6 +533,7 @@ def toggle_beneficiary_status(
             "SELECT * FROM beneficiaries WHERE id = ?",
             (beneficiary_id,),
         ).fetchone()
+    publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "beneficiaries"})
     return {"beneficiary": serialize_beneficiary(updated)}
 
 
@@ -544,4 +552,5 @@ def delete_beneficiary(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Beneficiary not found.",
             )
+    publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "beneficiaries"})
     return {"deleted": True}

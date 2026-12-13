@@ -14,6 +14,7 @@ from ..security import (
     require_financial_eligibility,
 )
 from ..services.ledger_service import get_idempotent_response, save_idempotent_response
+from ..services.realtime_service import publish_user_event
 from ..services.split_service import (
     run_manual_split,
     serialize_execution,
@@ -287,6 +288,11 @@ def trigger_manual_split_run(
             payload=payload,
             resource_id=execution["id"],
         )
+    publish_user_event(
+        user_id,
+        "split.executed",
+        data={"executionId": execution["id"], "payId": execution.get("payId")},
+    )
     return payload
 
 
@@ -355,6 +361,7 @@ def create_split_rule(
             (cursor.lastrowid,),
         ).fetchone()
 
+    publish_user_event(user_id, "data.changed", data={"resource": "split_rules"})
     return {"splitRule": serialize_split_rule(created)}
 
 
@@ -449,6 +456,7 @@ def update_split_rule(
             (rule_id,),
         ).fetchone()
 
+    publish_user_event(user_id, "data.changed", data={"resource": "split_rules"})
     return {"splitRule": serialize_split_rule(updated)}
 
 
@@ -496,6 +504,7 @@ def toggle_split_rule(
             (rule_id,),
         ).fetchone()
 
+    publish_user_event(user_id, "data.changed", data={"resource": "split_rules"})
     return {"splitRule": serialize_split_rule(updated)}
 
 
@@ -514,4 +523,5 @@ def delete_split_rule(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Split rule not found.",
             )
+    publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "split_rules"})
     return {"deleted": True}

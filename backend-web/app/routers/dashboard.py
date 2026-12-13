@@ -22,46 +22,197 @@ from ..schemas import PartitionSetupRequest, SalaryDepositRequest
 from ..security import get_current_user, require_financial_eligibility
 from ..services.bank_service import resolve_bank_account_live
 from ..services.ledger_service import get_idempotent_response, save_idempotent_response
+from ..services.notifications_service import serialize_notification
 from ..services.paystack_service import get_shared_account_info
+from ..services.realtime_service import publish_user_event
 from ..services.split_service import execute_salary_split
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
 PERIOD_DAYS = {
+    "7d": 7,
     "30d": 30,
     "3m": 92,
     "6m": 183,
     "12m": 366,
 }
 
+PERIOD_DELTA_LABEL = {
+    "7d": "from prior day",
+    "30d": "from prior 5 days",
+    "3m": "from last month",
+    "6m": "from last month",
+    "12m": "from last month",
+}
 
-def _build_cash_flow_series(transactions: list[dict], period: str = "6m") -> list[dict]:
-    if not transactions:
-        return []
 
-    cutoff = utc_now() - timedelta(days=PERIOD_DAYS.get(period, 183))
-    buckets: dict[str, dict] = {}
+def _shift_month(year: int, month: int, delta_months: int) -> tuple[int, int]:
+    idx = (year * 12 + (month - 1)) + delta_months
+    return idx // 12, (idx % 12) + 1
+
+
+def _compute_percent_delta(current: float, previous: float) -> float | None:
+    if previous <= 0:
+        return None
+    return round(((current - previous) / previous) * 100.0, 1)
+
+
+def _build_cash_flow_analytics(
+    transactions: list[dict],
+    period: str = "6m",
+) -> dict:
+    now = utc_now()
+    bucket_list: list[dict] = []
+    bucket_index: dict[str, int] = {}
+
+    if period == "7d":
+        start_day = (now - timedelta(days=6)).date()
+        for offset in range(7):
+            day = start_day + timedelta(days=offset)
+            key = day.isoformat()
+            bucket_index[key] = len(bucket_list)
+            bucket_list.append(
+                {
+                    "key": key,
+                    "month": day.strftime("%d %b"),
+                    "fullDateLabel": day.strftime("%B %d, %Y"),
+                    "wallets": 0.0,
+                    "beneficiaries": 0.0,
+                    "inflows": 0.0,
+                }
+            )
+        range_label = f"{start_day.strftime('%b %d')} - {now.date().strftime('%b %d')}"
+        window_start = datetime(start_day.year, start_day.month, start_day.day, tzinfo=now.tzinfo)
+
+        def _bucket_key_for(dt: datetime) -> str:
+            return dt.date().isoformat()
+    elif period == "30d":
+        start_day = (now - timedelta(days=29)).date()
+        for idx in range(6):
+            b_start = start_day + timedelta(days=idx * 5)
+            b_end = min(now.date(), b_start + timedelta(days=4))
+            key = f"w-{idx}"
+            bucket_index[key] = len(bucket_list)
+            bucket_list.append(
+                {
+                    "key": key,
+                    "month": b_start.strftime("%d %b"),
+                    "fullDateLabel": f"{b_start.strftime('%b %d')} - {b_end.strftime('%b %d, %Y')}",
+                    "wallets": 0.0,
+                    "beneficiaries": 0.0,
+                    "inflows": 0.0,
+                }
+            )
+        range_label = f"{start_day.strftime('%b %d')} - {now.date().strftime('%b %d')}"
+        window_start = datetime(start_day.year, start_day.month, start_day.day, tzinfo=now.tzinfo)
+
+        def _bucket_key_for(dt: datetime) -> str:
+            day_offset = max(0, min(29, (dt.date() - start_day).days))
+            return f"w-{day_offset // 5}"
+    else:
+        month_count = {"3m": 3, "6m": 6, "12m": 12}.get(period, 6)
+        start_y, start_m = _shift_month(now.year, now.month, -(month_count - 1))
+        for offset in range(month_count):
+            y, m = _shift_month(start_y, start_m, offset)
+            sample = datetime(y, m, 1, tzinfo=now.tzinfo)
+            key = sample.strftime("%Y-%m")
+            bucket_index[key] = len(bucket_list)
+            bucket_list.append(
+                {
+                    "key": key,
+                    "month": sample.strftime("%b %y"),
+                    "fullDateLabel": sample.strftime("%B %Y"),
+                    "wallets": 0.0,
+                    "beneficiaries": 0.0,
+                    "inflows": 0.0,
+                }
+            )
+        first_dt = datetime(start_y, start_m, 1, tzinfo=now.tzinfo)
+        range_label = f"{first_dt.strftime('%b %y')} - {now.strftime('%b %y')}"
+        window_start = first_dt
+
+        def _bucket_key_for(dt: datetime) -> str:
+            return dt.strftime("%Y-%m")
+
     for txn in transactions:
-        if txn.get("is_test"):
-            continue
         if txn.get("status") not in ("Success", "Completed"):
             continue
+        raw_ts = str(txn.get("created_at") or "").strip()
+        if not raw_ts:
+            continue
         try:
-            dt = datetime.fromisoformat(txn["created_at"])
+            dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
         except ValueError:
             continue
-        if dt < cutoff:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=now.tzinfo)
+        if dt < window_start:
             continue
-        label = dt.strftime("%b %y")
-        if label not in buckets:
-            buckets[label] = {"month": label, "wallets": 0.0, "beneficiaries": 0.0}
-        if txn["type"] == "wallet" and txn["direction"] == "outflow":
-            buckets[label]["wallets"] += float(txn["amount"])
-        elif txn["type"] == "beneficiary":
-            buckets[label]["beneficiaries"] += float(txn["amount"])
 
-    return list(buckets.values())[-12:]
+        b_key = _bucket_key_for(dt)
+        idx = bucket_index.get(b_key)
+        if idx is None:
+            continue
+
+        amount = float(txn.get("amount") or 0)
+        txn_type = txn.get("type")
+        direction = txn.get("direction")
+        if txn_type == "wallet" and direction == "outflow":
+            bucket_list[idx]["wallets"] += amount
+        elif txn_type == "beneficiary" and direction == "outflow":
+            bucket_list[idx]["beneficiaries"] += amount
+        elif txn_type == "inflow" and direction == "inflow":
+            bucket_list[idx]["inflows"] += amount
+
+    for idx, item in enumerate(bucket_list):
+        wallets_val = round(item["wallets"], 2)
+        ben_val = round(item["beneficiaries"], 2)
+        inflows_val = round(item["inflows"], 2)
+        total_out = wallets_val + ben_val
+        prev = bucket_list[idx - 1] if idx > 0 else None
+
+        item["wallets"] = wallets_val
+        item["beneficiaries"] = ben_val
+        item["inflows"] = inflows_val
+        item["totalSplit"] = round(total_out, 2)
+        item["walletSharePercent"] = (
+            round((wallets_val / total_out) * 100.0, 1) if total_out > 0 else 0.0
+        )
+        item["beneficiarySharePercent"] = (
+            round((ben_val / total_out) * 100.0, 1) if total_out > 0 else 0.0
+        )
+        item["walletDeltaPercent"] = (
+            _compute_percent_delta(wallets_val, prev["wallets"]) if prev else None
+        )
+        item["beneficiaryDeltaPercent"] = (
+            _compute_percent_delta(ben_val, prev["beneficiaries"]) if prev else None
+        )
+
+    total_split_flow = round(
+        sum(item["wallets"] + item["beneficiaries"] for item in bucket_list), 2
+    )
+    total_inflow = round(sum(item["inflows"] for item in bucket_list), 2)
+
+    active_buckets = [b for b in bucket_list if b["totalSplit"] > 0]
+    headline_delta = None
+    if len(bucket_list) >= 2:
+        curr_bucket = active_buckets[-1] if active_buckets else bucket_list[-1]
+        curr_idx = bucket_list.index(curr_bucket)
+        if curr_idx > 0:
+            headline_delta = _compute_percent_delta(
+                curr_bucket["totalSplit"],
+                bucket_list[curr_idx - 1]["totalSplit"],
+            )
+
+    return {
+        "series": bucket_list,
+        "totalAmount": total_split_flow,
+        "totalInflow": total_inflow,
+        "deltaPercent": headline_delta,
+        "deltaLabel": PERIOD_DELTA_LABEL.get(period, "from last month"),
+        "rangeLabel": range_label,
+    }
 
 
 def _build_dashboard_summary(
@@ -140,6 +291,41 @@ def _build_dashboard_summary(
         and not salary_received_this_cycle
     )
 
+    cutoff_12m = (utc_now() - timedelta(days=370)).isoformat()
+    cash_flow_rows = conn.execute(
+        """
+        SELECT type, direction, status, amount, created_at
+        FROM transactions
+        WHERE user_id = ? AND created_at >= ?
+        ORDER BY id ASC
+        """,
+        (user_id, cutoff_12m),
+    ).fetchall()
+    cash_flow_analytics = _build_cash_flow_analytics(
+        [dict(r) for r in cash_flow_rows],
+        period=period,
+    )
+
+    allocation_breakdown = [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "destinationLabel": r["destination_label"],
+            "destinationType": r["destination_type"],
+            "method": r["method"],
+            "value": float(r["value"]),
+            "monthlyAmount": round(compute_rule_amount(r, monthly_salary), 2),
+            "percentOfSalary": (
+                round((compute_rule_amount(r, monthly_salary) / monthly_salary) * 100.0, 1)
+                if monthly_salary > 0
+                else (round(float(r["value"]), 1) if r["method"] == "percentage" else 0.0)
+            ),
+            "status": r["status"],
+            "color": r["color"] or "#33A7F5",
+        }
+        for r in rule_rows
+    ]
+
     return {
         "user": serialize_user(current_user),
         "sharedPaystackAccount": get_shared_account_info(),
@@ -177,24 +363,21 @@ def _build_dashboard_summary(
         "beneficiaries": [serialize_beneficiary(b) for b in beneficiary_rows],
         "splitRules": [serialize_split_rule(r) for r in rule_rows],
         "recentActivities": serialized_txns[:10],
-        "cashFlowSeries": _build_cash_flow_series(raw_txns, period=period),
+        "cashFlowSeries": cash_flow_analytics["series"],
+        "cashFlowTotal": cash_flow_analytics["totalAmount"],
+        "cashFlowInflowTotal": cash_flow_analytics["totalInflow"],
+        "cashFlowDeltaPercent": cash_flow_analytics["deltaPercent"],
+        "cashFlowDeltaLabel": cash_flow_analytics["deltaLabel"],
+        "cashFlowRangeLabel": cash_flow_analytics["rangeLabel"],
+        "allocationBreakdown": allocation_breakdown,
         "cashFlowPeriod": period,
-        "notifications": [
-            {
-                "id": n["id"],
-                "message": n["message"],
-                "actionLabel": n["action_label"],
-                "actionPath": n["action_path"],
-                "createdAt": format_display_timestamp(n["created_at"]),
-            }
-            for n in notif_rows
-        ],
+        "notifications": [serialize_notification(n) for n in notif_rows],
     }
 
 
 @router.get("/summary")
 def get_dashboard_summary(
-    period: Literal["30d", "3m", "6m", "12m"] = Query("6m"),
+    period: Literal["7d", "30d", "3m", "6m", "12m"] = Query("6m"),
     current_user: dict = Depends(get_current_user),
 ):
     with db_session() as conn:
@@ -289,7 +472,8 @@ def complete_partition_setup(
             ),
         )
 
-    return get_dashboard_summary(current_user=current_user)
+    publish_user_event(user_id, "data.changed", data={"resource": "partitions"})
+    return get_dashboard_summary(period="6m", current_user=current_user)
 
 
 @router.post("/salary/deposit")
@@ -339,6 +523,16 @@ def record_salary_deposit(
             payload=summary,
             resource_id=execution["id"],
         )
+    publish_user_event(
+        user_id,
+        "payment.received",
+        data={"amount": deposit_amount, "executionId": execution["id"]},
+    )
+    publish_user_event(
+        user_id,
+        "split.executed",
+        data={"executionId": execution["id"], "payId": execution.get("payId")},
+    )
     return summary
 
 
@@ -351,6 +545,12 @@ def mark_all_notifications_read(
             "UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0",
             (current_user["id"],),
         )
+    publish_user_event(
+        int(current_user["id"]),
+        "data.changed",
+        data={"resource": "notifications"},
+        notify_admins=False,
+    )
     return {"ok": True}
 
 
@@ -364,4 +564,10 @@ def mark_notification_read(
             "UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?",
             (notification_id, current_user["id"]),
         )
+    publish_user_event(
+        int(current_user["id"]),
+        "data.changed",
+        data={"resource": "notifications"},
+        notify_admins=False,
+    )
     return {"ok": True}

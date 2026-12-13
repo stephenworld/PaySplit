@@ -16,6 +16,7 @@ from ..helpers import (
     serialize_user,
     serialize_wallet,
     utc_iso,
+    utc_now,
     validate_salary_payin_amount,
 )
 from ..schemas import (
@@ -38,12 +39,19 @@ from ..services.ledger_service import (
     record_balanced_journal,
     save_idempotent_response,
 )
+from ..services.notifications_service import create_notification
 from ..services.paystack_service import (
     apply_transfer_settlement_result,
     initiate_beneficiary_transfer,
     provision_user_dva,
     verify_transfer_remote,
 )
+from ..services.pdf_service import (
+    build_admin_payout_report_pdf,
+    build_receipt_pdf,
+    load_receipt_split_context,
+)
+from ..services.realtime_service import publish_admin_event, publish_user_event
 from ..services.split_service import (
     execute_salary_split,
     recalculate_execution_status,
@@ -680,6 +688,16 @@ def update_admin_user_status(
                     "UPDATE notifications SET is_read = 1 WHERE user_id = ? AND action_path = '/dashboard/onboarding'",
                     (user_id,),
                 )
+                create_notification(
+                    conn,
+                    user_id=user_id,
+                    title="KYC Approved",
+                    event_type="kyc.updated",
+                    message="Your identity verification was approved. Automated splitting is now active.",
+                    action_label="Go to Dashboard",
+                    action_path="/dashboard",
+                    created_at=now_iso,
+                )
             elif payload.kyc_status in {"rejected", "action_required", "reverification_required"}:
                 updates.extend(
                     [
@@ -703,10 +721,20 @@ def update_admin_user_status(
                 conn.execute(
                     """
                     UPDATE notifications
-                    SET message = ?, is_read = 0
-                    WHERE user_id = ? AND action_path = '/dashboard/onboarding'
+                    SET is_read = 1
+                    WHERE user_id = ? AND action_path = '/dashboard/onboarding' AND is_read = 0
                     """,
-                    (f"{notif_prefix}: {rejection_reason}", user_id),
+                    (user_id,),
+                )
+                create_notification(
+                    conn,
+                    user_id=user_id,
+                    title="KYC Action Needed" if payload.kyc_status != "rejected" else "KYC Rejected",
+                    event_type="kyc.updated",
+                    message=f"{notif_prefix}: {rejection_reason}",
+                    action_label="Review & Resubmit",
+                    action_path="/dashboard/onboarding",
+                    created_at=now_iso,
                 )
             elif payload.kyc_status == "not_started":
                 updates.extend(
@@ -761,6 +789,10 @@ def update_admin_user_status(
                 is_mandatory=True,
             )
 
+    if payload.kyc_status is not None:
+        publish_user_event(user_id, "kyc.updated", data={"kycStatus": payload.kyc_status})
+    elif payload.account_status is not None:
+        publish_user_event(user_id, "data.changed", data={"accountStatus": payload.account_status})
     return {"user": serialize_user(updated_row)}
 
 
@@ -844,20 +876,30 @@ def initiate_admin_salary_payin(
             resource_id=execution["id"],
         )
 
+    publish_user_event(
+        user_id,
+        "salary.paid",
+        data={
+            "payId": execution["payId"],
+            "amount": execution["submittedAmount"],
+            "executionId": execution["id"],
+        },
+    )
+    publish_user_event(
+        user_id,
+        "split.executed",
+        data={"executionId": execution["id"], "payId": execution["payId"]},
+    )
     return result_payload
 
 
-@router.get("/transactions")
-def list_admin_transactions(
-    search: str | None = None,
-    status_filter: str = Query(default="all", alias="status"),
-    type_filter: str = Query(default="all", alias="type"),
-    date_from: str | None = None,
-    date_to: str | None = None,
-    page: int = Query(default=1, ge=1),
-    limit: int = Query(default=15, ge=1, le=100),
-    admin_user: dict = Depends(require_admin),
-):
+def _build_admin_txn_filters(
+    search: str | None,
+    status_filter: str,
+    type_filter: str,
+    date_from: str | None,
+    date_to: str | None,
+) -> tuple[str, list]:
     clauses = ["u.role = 'user'"]
     params: list = []
 
@@ -880,7 +922,23 @@ def list_admin_transactions(
         )
         params.extend([like, like, like, like, like])
 
-    where_sql = " AND ".join(clauses)
+    return " AND ".join(clauses), params
+
+
+@router.get("/transactions")
+def list_admin_transactions(
+    search: str | None = None,
+    status_filter: str = Query(default="all", alias="status"),
+    type_filter: str = Query(default="all", alias="type"),
+    date_from: str | None = None,
+    date_to: str | None = None,
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=15, ge=1, le=100),
+    admin_user: dict = Depends(require_admin),
+):
+    where_sql, params = _build_admin_txn_filters(
+        search, status_filter, type_filter, date_from, date_to
+    )
 
     with db_session() as conn:
         total = int(
@@ -933,6 +991,93 @@ def list_admin_transactions(
         "limit": limit,
         "totalPages": total_pages,
     }
+
+
+@router.get("/transactions/export/pdf")
+def export_admin_transactions_pdf(
+    search: str | None = None,
+    status_filter: str = Query(default="all", alias="status"),
+    type_filter: str = Query(default="all", alias="type"),
+    date_from: str | None = None,
+    date_to: str | None = None,
+    admin_user: dict = Depends(require_admin),
+):
+    where_sql, params = _build_admin_txn_filters(
+        search, status_filter, type_filter, date_from, date_to
+    )
+    with db_session() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT t.*, u.first_name, u.last_name, u.email
+            FROM transactions t
+            JOIN users u ON u.id = t.user_id
+            WHERE {where_sql}
+            ORDER BY t.id DESC
+            """,
+            params,
+        ).fetchall()
+
+    period_label = (
+        f"{date_from or 'Start'} to {date_to or 'Present'}"
+        if (date_from or date_to)
+        else "All Recorded Dates"
+    )
+    pdf_bytes = build_admin_payout_report_pdf(
+        admin_user=admin_user,
+        rows=[dict(r) for r in rows],
+        period_label=period_label,
+    )
+    export_date = utc_now().strftime("%Y-%m-%d")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="PaySplit_Payroll_Report_{export_date}.pdf"'
+        },
+    )
+
+
+@router.get("/transactions/{transaction_id}/receipt")
+def download_admin_transaction_receipt(
+    transaction_id: int,
+    admin_user: dict = Depends(require_admin),
+):
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM transactions WHERE id = ?",
+            (transaction_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Transaction not found.",
+            )
+        if row["status"] != "Success":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Receipts are only available for completed (Success) transactions.",
+            )
+        user_row = conn.execute(
+            "SELECT * FROM users WHERE id = ?",
+            (row["user_id"],),
+        ).fetchone()
+        rule_name, execution, execution_items = load_receipt_split_context(conn, row)
+
+    pdf_bytes = build_receipt_pdf(
+        user=dict(user_row) if user_row else {},
+        txn=serialize_transaction(row),
+        rule_name=rule_name,
+        execution=execution,
+        execution_items=execution_items,
+    )
+    safe_ref = row["reference"].replace("/", "-")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="PaySplit_Receipt_{safe_ref}.pdf"'
+        },
+    )
 
 
 @router.get("/splits/{execution_id}")
@@ -1061,198 +1206,207 @@ def retry_admin_transaction(
                 updated = conn.execute(
                     "SELECT * FROM transactions WHERE id = ?", (transaction_id,)
                 ).fetchone()
-                return {"transaction": serialize_transaction(updated)}
+                result_payload = {"transaction": serialize_transaction(updated)}
+                target_user_id = int(txn["user_id"])
+            else:
+                target_user_id = int(txn["user_id"])
+                # Re-initiate Failed beneficiary payout with Paystack Transfers
+                ben = conn.execute(
+                    "SELECT * FROM beneficiaries WHERE id = ? AND user_id = ?",
+                    (txn["beneficiary_id"], txn["user_id"]),
+                ).fetchone()
+                if not ben or ben["status"] != "active":
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="Target beneficiary is missing or paused and cannot be retried.",
+                    )
+                amount = float(txn["amount"])
+                fee_amount = float(txn["fee_amount"] or 0.0)
+                total_needed = round(amount + fee_amount, 2)
+                salary_row = conn.execute(
+                    "SELECT salary_balance FROM salary_profiles WHERE user_id = ?",
+                    (txn["user_id"],),
+                ).fetchone()
+                available_balance = float(salary_row["salary_balance"]) if salary_row else 0.0
+                if available_balance < total_needed:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail=f"User salary balance (₦{available_balance:,.2f}) is insufficient to retry ₦{total_needed:,.2f}.",
+                    )
 
-            # Re-initiate Failed beneficiary payout with Paystack Transfers
-            ben = conn.execute(
-                "SELECT * FROM beneficiaries WHERE id = ? AND user_id = ?",
-                (txn["beneficiary_id"], txn["user_id"]),
-            ).fetchone()
-            if not ben or ben["status"] != "active":
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="Target beneficiary is missing or paused and cannot be retried.",
+                retry_ref = f"{txn['reference']}-R{next_retry_count}"
+                dispatch_res = initiate_beneficiary_transfer(
+                    conn,
+                    beneficiary_row=ben,
+                    amount_ngn=amount,
+                    reference=retry_ref,
+                    reason=ben["narration"] or f"PaySplit retry ({txn['reference']})",
                 )
-            amount = float(txn["amount"])
-            fee_amount = float(txn["fee_amount"] or 0.0)
-            total_needed = round(amount + fee_amount, 2)
-            salary_row = conn.execute(
-                "SELECT salary_balance FROM salary_profiles WHERE user_id = ?",
-                (txn["user_id"],),
-            ).fetchone()
-            available_balance = float(salary_row["salary_balance"]) if salary_row else 0.0
-            if available_balance < total_needed:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail=f"User salary balance (₦{available_balance:,.2f}) is insufficient to retry ₦{total_needed:,.2f}.",
-                )
+                if not dispatch_res.get("ok"):
+                    err_msg = dispatch_res.get("failureReason") or "Paystack rejected transfer retry."
+                    conn.execute(
+                        """
+                        UPDATE transactions
+                        SET failure_reason = ?, retry_count = ?, last_retry_at = ?
+                        WHERE id = ?
+                        """,
+                        (err_msg, next_retry_count, now_iso, transaction_id),
+                    )
+                    _record_audit_log(
+                        conn,
+                        admin_user=admin_user,
+                        action="TRANSACTION_RETRY_FAILED",
+                        target_type="transaction",
+                        target_id=transaction_id,
+                        summary=f"Retry #{next_retry_count} rejected by Paystack for {txn['reference']}: {err_msg}",
+                    )
+                    conn.commit()
+                    raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=err_msg)
 
-            retry_ref = f"{txn['reference']}-R{next_retry_count}"
-            dispatch_res = initiate_beneficiary_transfer(
-                conn,
-                beneficiary_row=ben,
-                amount_ngn=amount,
-                reference=retry_ref,
-                reason=ben["narration"] or f"PaySplit retry ({txn['reference']})",
-            )
-            if not dispatch_res.get("ok"):
-                err_msg = dispatch_res.get("failureReason") or "Paystack rejected transfer retry."
+                next_status = dispatch_res.get("status") or "Pending"
+                conn.execute(
+                    "UPDATE salary_profiles SET salary_balance = salary_balance - ?, updated_at = ? WHERE user_id = ?",
+                    (total_needed, now_iso, txn["user_id"]),
+                )
+                if next_status == "Success":
+                    conn.execute(
+                        "UPDATE beneficiaries SET total_allocated = total_allocated + ?, updated_at = ? WHERE id = ?",
+                        (amount, now_iso, ben["id"]),
+                    )
                 conn.execute(
                     """
                     UPDATE transactions
-                    SET failure_reason = ?, retry_count = ?, last_retry_at = ?
+                    SET status = ?,
+                        failure_reason = '',
+                        retry_count = ?,
+                        last_retry_at = ?,
+                        provider_ref = ?,
+                        transfer_code = ?,
+                        transfer_recipient_code = ?
                     WHERE id = ?
                     """,
-                    (err_msg, next_retry_count, now_iso, transaction_id),
+                    (
+                        next_status,
+                        next_retry_count,
+                        now_iso,
+                        dispatch_res.get("providerRef") or retry_ref,
+                        dispatch_res.get("transferCode") or "",
+                        dispatch_res.get("recipientCode") or "",
+                        transaction_id,
+                    ),
                 )
-                _record_audit_log(
-                    conn,
-                    admin_user=admin_user,
-                    action="TRANSACTION_RETRY_FAILED",
-                    target_type="transaction",
-                    target_id=transaction_id,
-                    summary=f"Retry #{next_retry_count} rejected by Paystack for {txn['reference']}: {err_msg}",
-                )
-                conn.commit()
-                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=err_msg)
-
-            next_status = dispatch_res.get("status") or "Pending"
-            conn.execute(
-                "UPDATE salary_profiles SET salary_balance = salary_balance - ?, updated_at = ? WHERE user_id = ?",
-                (total_needed, now_iso, txn["user_id"]),
-            )
-            if next_status == "Success":
                 conn.execute(
-                    "UPDATE beneficiaries SET total_allocated = total_allocated + ?, updated_at = ? WHERE id = ?",
-                    (amount, now_iso, ben["id"]),
+                    """
+                    UPDATE split_execution_items
+                    SET status = ?, allocated_amount = ?, reason = ''
+                    WHERE transaction_id = ?
+                    """,
+                    (
+                        "Success" if next_status == "Success" else "Pending Settlement",
+                        amount,
+                        transaction_id,
+                    ),
                 )
-            conn.execute(
-                """
-                UPDATE transactions
-                SET status = ?,
-                    failure_reason = '',
-                    retry_count = ?,
-                    last_retry_at = ?,
-                    provider_ref = ?,
-                    transfer_code = ?,
-                    transfer_recipient_code = ?
-                WHERE id = ?
-                """,
-                (
-                    next_status,
-                    next_retry_count,
-                    now_iso,
-                    dispatch_res.get("providerRef") or retry_ref,
-                    dispatch_res.get("transferCode") or "",
-                    dispatch_res.get("recipientCode") or "",
-                    transaction_id,
-                ),
-            )
-            conn.execute(
-                """
-                UPDATE split_execution_items
-                SET status = ?, allocated_amount = ?, reason = ''
-                WHERE transaction_id = ?
-                """,
-                (
-                    "Success" if next_status == "Success" else "Pending Settlement",
-                    amount,
-                    transaction_id,
-                ),
-            )
-            if txn["execution_id"]:
-                recalculate_execution_status(conn, int(txn["execution_id"]), refund_amount=-total_needed)
-            record_balanced_journal(
-                conn,
-                journal_ref=retry_ref,
-                user_id=txn["user_id"],
-                transaction_id=transaction_id,
-                execution_id=txn["execution_id"],
-                debit_account_type="salary_account",
-                debit_account_id=txn["user_id"],
-                credit_account_type="external_payout",
-                credit_account_id=ben["id"],
-                amount=amount,
-                description=f"Provider retry #{next_retry_count} for {txn['reference']}",
-                is_test=False,
-                created_at=now_iso,
-            )
-            if fee_amount > 0:
+                if txn["execution_id"]:
+                    recalculate_execution_status(conn, int(txn["execution_id"]), refund_amount=-total_needed)
                 record_balanced_journal(
                     conn,
-                    journal_ref=f"{retry_ref}-FEE",
+                    journal_ref=retry_ref,
                     user_id=txn["user_id"],
                     transaction_id=transaction_id,
                     execution_id=txn["execution_id"],
                     debit_account_type="salary_account",
                     debit_account_id=txn["user_id"],
-                    credit_account_type="platform_fees",
-                    credit_account_id="paysplit_fees",
-                    amount=fee_amount,
-                    description=f"External transfer fee for retry #{next_retry_count} ({txn['reference']})",
+                    credit_account_type="external_payout",
+                    credit_account_id=ben["id"],
+                    amount=amount,
+                    description=f"Provider retry #{next_retry_count} for {txn['reference']}",
                     is_test=False,
                     created_at=now_iso,
                 )
+                if fee_amount > 0:
+                    record_balanced_journal(
+                        conn,
+                        journal_ref=f"{retry_ref}-FEE",
+                        user_id=txn["user_id"],
+                        transaction_id=transaction_id,
+                        execution_id=txn["execution_id"],
+                        debit_account_type="salary_account",
+                        debit_account_id=txn["user_id"],
+                        credit_account_type="platform_fees",
+                        credit_account_id="paysplit_fees",
+                        amount=fee_amount,
+                        description=f"External transfer fee for retry #{next_retry_count} ({txn['reference']})",
+                        is_test=False,
+                        created_at=now_iso,
+                    )
+                _record_audit_log(
+                    conn,
+                    admin_user=admin_user,
+                    action="TRANSACTION_RETRIED_PROVIDER",
+                    target_type="transaction",
+                    target_id=transaction_id,
+                    summary=f"Dispatched Paystack retry #{next_retry_count} for {txn['reference']} ({next_status}).",
+                    details={"retryReference": retry_ref, "status": next_status},
+                )
+                updated = conn.execute(
+                    "SELECT * FROM transactions WHERE id = ?", (transaction_id,)
+                ).fetchone()
+                result_payload = {"transaction": serialize_transaction(updated)}
+        else:
+            target_user_id = int(txn["user_id"])
+            conn.execute(
+                """
+                UPDATE transactions
+                SET status = 'Success',
+                    failure_reason = '',
+                    retry_count = ?,
+                    last_retry_at = ?
+                WHERE id = ?
+                """,
+                (next_retry_count, now_iso, transaction_id),
+            )
+            record_balanced_journal(
+                conn,
+                journal_ref=f"{txn['reference']}-RECON-{next_retry_count}",
+                user_id=txn["user_id"],
+                transaction_id=transaction_id,
+                execution_id=txn["execution_id"],
+                debit_account_type="salary_account",
+                debit_account_id=txn["user_id"],
+                credit_account_type=(
+                    "external_payout" if txn["type"] == "beneficiary" else "wallet"
+                ),
+                credit_account_id=txn["beneficiary_id"] or txn["wallet_id"] or "",
+                amount=float(txn["amount"]),
+                description=f"Reconciled settlement attempt #{next_retry_count} for {txn['reference']}",
+                is_test=bool(txn["is_test"]),
+                created_at=now_iso,
+            )
             _record_audit_log(
                 conn,
                 admin_user=admin_user,
-                action="TRANSACTION_RETRIED_PROVIDER",
+                action="TRANSACTION_RECONCILED",
                 target_type="transaction",
                 target_id=transaction_id,
-                summary=f"Dispatched Paystack retry #{next_retry_count} for {txn['reference']} ({next_status}).",
-                details={"retryReference": retry_ref, "status": next_status},
+                summary=f"Reconciled transaction {txn['reference']} to Success (attempt #{next_retry_count}).",
+                details={
+                    "reference": txn["reference"],
+                    "previousStatus": txn["status"],
+                    "retryCount": next_retry_count,
+                },
             )
             updated = conn.execute(
                 "SELECT * FROM transactions WHERE id = ?", (transaction_id,)
             ).fetchone()
-            return {"transaction": serialize_transaction(updated)}
+            result_payload = {"transaction": serialize_transaction(updated)}
 
-        conn.execute(
-            """
-            UPDATE transactions
-            SET status = 'Success',
-                failure_reason = '',
-                retry_count = ?,
-                last_retry_at = ?
-            WHERE id = ?
-            """,
-            (next_retry_count, now_iso, transaction_id),
-        )
-        record_balanced_journal(
-            conn,
-            journal_ref=f"{txn['reference']}-RECON-{next_retry_count}",
-            user_id=txn["user_id"],
-            transaction_id=transaction_id,
-            execution_id=txn["execution_id"],
-            debit_account_type="salary_account",
-            debit_account_id=txn["user_id"],
-            credit_account_type=(
-                "external_payout" if txn["type"] == "beneficiary" else "wallet"
-            ),
-            credit_account_id=txn["beneficiary_id"] or txn["wallet_id"] or "",
-            amount=float(txn["amount"]),
-            description=f"Reconciled settlement attempt #{next_retry_count} for {txn['reference']}",
-            is_test=bool(txn["is_test"]),
-            created_at=now_iso,
-        )
-        _record_audit_log(
-            conn,
-            admin_user=admin_user,
-            action="TRANSACTION_RECONCILED",
-            target_type="transaction",
-            target_id=transaction_id,
-            summary=f"Reconciled transaction {txn['reference']} to Success (attempt #{next_retry_count}).",
-            details={
-                "reference": txn["reference"],
-                "previousStatus": txn["status"],
-                "retryCount": next_retry_count,
-            },
-        )
-        updated = conn.execute(
-            "SELECT * FROM transactions WHERE id = ?", (transaction_id,)
-        ).fetchone()
-
-    return {"transaction": serialize_transaction(updated)}
+    publish_user_event(
+        target_user_id,
+        "data.changed",
+        data={"resource": "transaction", "transactionId": transaction_id},
+    )
+    return result_payload
 
 
 @router.get("/destinations")
@@ -1371,6 +1525,11 @@ def update_admin_beneficiary_status(
         updated = conn.execute(
             "SELECT * FROM beneficiaries WHERE id = ?", (beneficiary_id,)
         ).fetchone()
+    publish_user_event(
+        int(ben["user_id"]),
+        "data.changed",
+        data={"resource": "beneficiary", "beneficiaryId": beneficiary_id},
+    )
     return {"beneficiary": serialize_beneficiary(updated)}
 
 
@@ -1503,6 +1662,7 @@ def update_admin_settings(
         updated_admin = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         updated_platform = _load_platform_settings(conn)
 
+    publish_admin_event("data.changed", data={"resource": "platform_settings"})
     return {
         "admin": serialize_user(updated_admin),
         "platformSettings": updated_platform,

@@ -4,9 +4,13 @@ import math
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from ..database import db_session
-from ..helpers import serialize_transaction
+from ..helpers import serialize_transaction, utc_now
 from ..security import get_current_user
-from ..services.pdf_service import build_receipt_pdf, build_statement_pdf
+from ..services.pdf_service import (
+    build_receipt_pdf,
+    build_statement_pdf,
+    load_receipt_split_context,
+)
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
 
@@ -194,6 +198,10 @@ def export_transactions_pdf(
             f"SELECT * FROM transactions WHERE {where_sql} ORDER BY id DESC",
             params,
         ).fetchall()
+        salary_row = conn.execute(
+            "SELECT currency FROM salary_profiles WHERE user_id = ?",
+            (current_user["id"],),
+        ).fetchone()
 
     period_label = (
         f"{date_from or 'Start'} to {date_to or 'Present'}"
@@ -204,12 +212,14 @@ def export_transactions_pdf(
         user=current_user,
         rows=[dict(r) for r in rows],
         period_label=period_label,
+        currency=salary_row["currency"] if salary_row and salary_row["currency"] else "NGN",
     )
+    export_date = utc_now().strftime("%Y-%m-%d")
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": 'attachment; filename="paysplit-statement.pdf"'
+            "Content-Disposition": f'attachment; filename="PaySplit_Statement_{export_date}.pdf"'
         },
     )
 
@@ -234,23 +244,22 @@ def download_transaction_receipt(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Receipts are only available for completed (Success) transactions.",
             )
-        item_row = conn.execute(
-            "SELECT rule_name FROM split_execution_items WHERE transaction_id = ?",
-            (transaction_id,),
-        ).fetchone()
+        rule_name, execution, execution_items = load_receipt_split_context(conn, row)
 
     serialized = serialize_transaction(row)
     pdf_bytes = build_receipt_pdf(
         user=current_user,
         txn=serialized,
-        rule_name=item_row["rule_name"] if item_row else "",
+        rule_name=rule_name,
+        execution=execution,
+        execution_items=execution_items,
     )
     safe_ref = row["reference"].replace("/", "-")
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="receipt-{safe_ref}.pdf"'
+            "Content-Disposition": f'attachment; filename="PaySplit_Receipt_{safe_ref}.pdf"'
         },
     )
 

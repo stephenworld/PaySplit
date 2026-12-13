@@ -20,6 +20,7 @@ from ..schemas import (
     SupportRequest,
 )
 from ..security import get_current_user, hash_password, verify_password
+from ..services.realtime_service import publish_user_event
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 
@@ -147,6 +148,7 @@ def update_profile(
             (user_id,),
         ).fetchone()
 
+    publish_user_event(user_id, "data.changed", data={"resource": "profile"})
     return {
         "user": serialize_user(updated_user),
         "salaryIncome": {
@@ -189,6 +191,7 @@ async def upload_avatar(
             (current_user["id"],),
         ).fetchone()
 
+    publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "profile"})
     return {"user": serialize_user(updated)}
 
 
@@ -210,6 +213,7 @@ def update_notification_preferences(
             )
         prefs = _load_notification_prefs(conn, user_id)
 
+    publish_user_event(user_id, "data.changed", data={"resource": "notifications"}, notify_admins=False)
     return {"notificationPrefs": prefs}
 
 
