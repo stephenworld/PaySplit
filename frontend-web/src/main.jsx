@@ -22,6 +22,7 @@ import AdminUserDetailPage from "./pages/admin/AdminUserDetailPage.jsx";
 import AdminTransactionsPage from "./pages/admin/AdminTransactionsPage.jsx";
 import AdminDestinationsPage from "./pages/admin/AdminDestinationsPage.jsx";
 import AdminAuditLogsPage from "./pages/admin/AdminAuditLogsPage.jsx";
+import AdminSupportPage from "./pages/admin/AdminSupportPage.jsx";
 import AdminSettingsPage from "./pages/admin/AdminSettingsPage.jsx";
 
 const router = createBrowserRouter([
@@ -49,6 +50,7 @@ const router = createBrowserRouter([
       { path: "users/:userId", Component: AdminUserDetailPage },
       { path: "transactions", Component: AdminTransactionsPage },
       { path: "destinations", Component: AdminDestinationsPage },
+      { path: "support", Component: AdminSupportPage },
       { path: "audit-logs", Component: AdminAuditLogsPage },
       { path: "settings", Component: AdminSettingsPage },
     ],
