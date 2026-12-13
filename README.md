@@ -18,12 +18,15 @@ PaySplit is a full-stack salary-partitioning and automated disbursement web appl
 PaySplit separates financial state integrity, third-party provider integrations, and presentation cleanly across two standalone apps:
 
 1. **Frontend SPA ([`frontend-web/`](frontend-web/package.json)):**
-   - Centralizes HTTP calls, auth headers, and session expiry handling in `frontend-web/src/lib/apiClient.js` and domain services (`authService.js`, `onboardingService.js`, `dashboardService.js`, `destinationsService.js`, `splitRulesService.js`, `transactionsService.js`, `paymentsService.js`, `profileService.js`, `adminService.js`).
+   - Centralizes HTTP calls, auth headers, and session expiry handling in [`frontend-web/src/lib/apiClient.js`](frontend-web/src/lib/apiClient.js) and domain services (`authService.js`, `onboardingService.js`, `dashboardService.js`, `destinationsService.js`, `splitRulesService.js`, `transactionsService.js`, `paymentsService.js`, `profileService.js`, `adminService.js`).
    - Guards routes with `ProtectedRoute` for customers and `AdminRoute` for administrators.
-   - Shares reusable UI primitives (`Modal`, `BankAccountVerifier`, `SplitRuleDetailDrawer`, `TransactionDetailsDrawer`) across onboarding, destinations, split rules, transactions, and admin oversight with responsive layouts from `360px` mobile viewports to desktop.
+   - Maintains one persistent authenticated SSE stream per dashboard shell via [`realtimeClient.js`](frontend-web/src/lib/realtimeClient.js) and [`useRealtimeUpdates.js`](frontend-web/src/hooks/useRealtimeUpdates.js) (with exponential backoff and `visibilitychange`/`online` focus sync) so balances, KYC statuses, split executions, charts, and admin metrics revalidate silently in place without full-page spinner flashes or modal resets.
+   - Standardizes all user and admin tables on a single reusable [`DataTable`](frontend-web/src/components/DataTable.jsx) primitive (`TableCategoryPill`, `TableStatusPill`, `TablePagination`) alongside interactive analytics charts ([`DashboardCharts.jsx`](frontend-web/src/components/dashboard/DashboardCharts.jsx)) supporting `7D`/`30D`/`3M`/`6M`/`1Y` timeframes, **Cash Flow** vs **Allocation** modes, and responsive mobile cards (`360px`+ viewports).
 
-2. **Backend REST API ([`backend-web/`](backend-web/requirements.txt)):**
-   - **Modular Routers:** Separated by domain (`auth`, `onboarding`, `dashboard`, `destinations`, `split_rules`, `transactions`, `payments`, `profile`, `admin`, `webhooks`).
+2. **Backend REST & SSE API ([`backend-web/`](backend-web/requirements.txt)):**
+   - **Modular Routers:** Separated by domain (`auth`, `onboarding`, `dashboard`, `destinations`, `split_rules`, `transactions`, `payments`, `profile`, `admin`, `events`, `webhooks`).
+   - **Real-Time Event Stream ([`realtime_service.py`](backend-web/app/services/realtime_service.py), [`events.py`](backend-web/app/routers/events.py)):** Thread-safe `asyncio.Queue` pub/sub broker (`RealtimeBroker`) keyed by `user_id` plus an admin channel, powering `GET /api/events/stream` (`text/event-stream`, reverse-proxy headers including `X-Accel-Buffering: no`, `22s` `: ping` heartbeats, and automatic queue cleanup on disconnect) with post-commit events (`payment.received`, `split.executed`, `salary.paid`, `kyc.updated`, `data.changed`).
+   - **Cash Flow & Allocation Analytics ([`dashboard.py`](backend-web/app/routers/dashboard.py)):** Aggregates continuous time-bucketed split flows (`7d`, `30d`, `3m`, `6m`, `12m`), period-over-period percentage deltas, and live rule-by-rule salary allocation breakdowns.
    - **Double-Entry Ledger & Idempotency:** Every salary inflow, split allocation, wallet-to-salary move, transfer fee, and transfer failure/reversal writes balanced `debit`/`credit` entries to `ledger_entries` inside SQLite `BEGIN IMMEDIATE` transactions alongside `idempotency_records`.
    - **Priority-Ordered Split Engine ([`split_service.py`](backend-web/app/services/split_service.py)):** Evaluates active rules from Priority `1` (highest) to `10` (lowest), computing percentage allocations against the original qualifying salary deposit, respecting `platform_settings` (`min_salary_payin_ngn`, `max_salary_payin_ngn`, `transfer_fee_ngn`, `require_kyc_for_splits`), and preventing partial-rule over-allocation.
    - **External Rails & Pluggable Providers:**
@@ -47,10 +50,10 @@ PaySplit/
 │   │   ├── schemas.py           # Pydantic request validation models
 │   │   ├── helpers.py           # Serializers, OTP helpers, date/payday & split math
 │   │   ├── routers/             # auth, onboarding, dashboard, destinations, split_rules,
-│   │   │                        # transactions, payments, profile, admin, webhooks
+│   │   │                        # transactions, payments, profile, admin, events, webhooks
 │   │   └── services/            # paystack_service, bank_service, kyc_service, email_service,
-│   │                            # split_service, ledger_service, pdf_service
-│   ├── tests/                   # End-to-end mocked unittest suites
+│   │                            # split_service, ledger_service, pdf_service, realtime_service
+│   ├── tests/                   # End-to-end mocked unittest suites (API, Admin, Email, SSE)
 │   ├── .env.example             # Backend environment variable template
 │   ├── requirements.txt         # Python dependencies
 │   ├── Procfile                 # Uvicorn start command
@@ -58,10 +61,11 @@ PaySplit/
 ├── frontend-web/
 │   ├── src/
 │   │   ├── pages/               # landing-page, dashboard/*, admin/*
-│   │   ├── components/          # Shared UI, modals, drawers, charts, onboarding, admin
+│   │   ├── components/          # DataTable, Modal, drawers, DashboardCharts, onboarding, admin
+│   │   ├── hooks/               # useBankAccountLookup, useFaceDetectionCamera, useRealtimeUpdates
 │   │   ├── services/            # Centralized API wrappers per domain
 │   │   ├── context/             # AuthContext session management
-│   │   └── lib/apiClient.js     # Fetch client with auth & error handling
+│   │   └── lib/                 # apiClient.js, realtimeClient.js
 │   ├── .env.example             # Frontend environment template
 │   ├── package.json             # Frontend scripts & dependencies
 │   ├── vite.config.js           # Vite dev server & /api proxy
@@ -160,8 +164,8 @@ This section documents the tools, sandboxes, platforms, languages, and framework
   - All builds, linters, and automated test suites run inside the workspace's isolated Linux terminal sandbox rooted at the repository.
   - **Why:** Prevents unintended side effects outside the project directory, blocks live outbound network calls during automated tests, and guarantees reproducible checks (`npm --prefix frontend-web run lint`, `npm --prefix frontend-web run build`, `python3 -m unittest`).
 - **Isolated Test Harness (`unittest` + `uvicorn` + `tempfile.TemporaryDirectory` + `unittest.mock`):**
-  - Backend integration suites ([`backend-web/tests/test_api.py`](backend-web/tests/test_api.py), [`backend-web/tests/test_admin_api.py`](backend-web/tests/test_admin_api.py), and [`backend-web/tests/test_email_service.py`](backend-web/tests/test_email_service.py)) boot an ephemeral `uvicorn` HTTP server backed by temporary SQLite files and mocked HTTPS provider calls (`urllib.request.urlopen`).
-  - **Why:** Verifies real FastAPI routing, Pydantic validation, JWT/RBAC enforcement, double-entry SQLite atomicity, and HMAC webhook verification end-to-end without mutating development data or hitting live Brevo or Paystack quotas.
+  - Backend integration suites ([`backend-web/tests/test_api.py`](backend-web/tests/test_api.py), [`backend-web/tests/test_admin_api.py`](backend-web/tests/test_admin_api.py), [`backend-web/tests/test_email_service.py`](backend-web/tests/test_email_service.py), and [`backend-web/tests/test_realtime.py`](backend-web/tests/test_realtime.py)) boot an ephemeral `uvicorn` HTTP server backed by temporary SQLite files and mocked HTTPS provider calls (`urllib.request.urlopen`).
+  - **Why:** Verifies real FastAPI routing, Pydantic validation, JWT/RBAC enforcement, double-entry SQLite atomicity, live SSE event streaming, and HMAC webhook verification end-to-end without mutating development data or hitting live Brevo or Paystack quotas.
 - **Browser Face Detection (`@mediapipe/tasks-vision`):**
   - **Why:** Runs real-time single-face framing checks locally in the browser using self-hosted WASM + `blaze_face_short_range.tflite` assets (`frontend-web/public/mediapipe/`), eliminating external KYC provider dependencies and runtime CDN latency.
 
@@ -179,7 +183,7 @@ This section documents the tools, sandboxes, platforms, languages, and framework
 #### Frontend (`frontend-web`) — [`frontend-web/package.json`](frontend-web/package.json)
 
 - **React (`^19.3.1`) & React DOM (`^19.3.1`):**
-  - **Why:** Component architecture cleanly separates reusable UI primitives (`Modal`, `BankAccountVerifier`, `SplitRuleDetailDrawer`, `TransactionDetailsDrawer`) from API service clients (`frontend-web/src/services/*`) and shared `AuthContext` state.
+  - **Why:** Component architecture cleanly separates reusable UI primitives (`DataTable`, `Modal`, `BankAccountVerifier`, `DashboardCharts`, `SplitRuleDetailDrawer`, `TransactionDetailsDrawer`) from API service clients (`frontend-web/src/services/*`), SSE hooks (`useRealtimeUpdates`), and shared `AuthContext` state.
 - **React Router (`^8.5.3`):**
   - **Why:** Handles client-side navigation across public landing routes, protected user `/dashboard/*` views, and RBAC-guarded `/admin/*` views.
 - **Tailwind CSS (`^4.3.5`) & `@tailwindcss/vite` (`^4.3.5`):**
@@ -192,7 +196,7 @@ This section documents the tools, sandboxes, platforms, languages, and framework
 #### Backend (`backend-web`) — [`backend-web/requirements.txt`](backend-web/requirements.txt)
 
 - **FastAPI (`>=0.115.0`) & Uvicorn (`>=0.30.0`):**
-  - **Why:** Structures endpoints into modular feature routers (`auth`, `onboarding`, `dashboard`, `destinations`, `split_rules`, `transactions`, `payments`, `profile`, `admin`, `webhooks`), centralizes dependency guards (`get_current_user`, `require_admin`, `require_financial_eligibility`), and supports reverse-proxy headers (`--proxy-headers`) in production.
+  - **Why:** Structures endpoints into modular feature routers (`auth`, `onboarding`, `dashboard`, `destinations`, `split_rules`, `transactions`, `payments`, `profile`, `admin`, `events`, `webhooks`), centralizes dependency guards (`get_current_user`, `require_admin`, `require_financial_eligibility`), streams Server-Sent Events (`StreamingResponse`), and supports reverse-proxy headers (`--proxy-headers`) in production.
 - **Pydantic (`>=2.8.0`):**
   - **Why:** Enforces strict input validation (positive monetary amounts, 10-digit NUBAN formats, literal status enums, and password strength rules) at API boundaries ([`backend-web/app/schemas.py`](backend-web/app/schemas.py)).
 - **PyJWT (`>=2.9.0`) & `bcrypt` (`>=4.2.0`):**
