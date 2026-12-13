@@ -3,8 +3,8 @@ import { apiRequest, createIdempotencyKey } from "../lib/apiClient";
 export const splitRulesService = {
   list: () => apiRequest("/api/split-rules"),
 
-  listExecutions: (limit = 20) =>
-    apiRequest("/api/split-rules/executions", { query: { limit } }),
+  listExecutions: ({ page = 1, limit = 10 } = {}) =>
+    apiRequest("/api/split-rules/executions", { query: { page, limit } }),
 
   runNow: ({ idempotencyKey } = {}) =>
     apiRequest("/api/split-rules/run-now", {

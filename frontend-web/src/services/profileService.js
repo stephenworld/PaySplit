@@ -59,11 +59,13 @@ export const profileService = {
       },
     }),
 
-  submitSupportRequest: ({ subject, message }) =>
-    apiRequest("/api/profile/support", {
+  submitSupportRequest: ({ subject, category = "general", message }) =>
+    apiRequest("/api/support", {
       method: "POST",
-      body: { subject, message },
+      body: { subject, category, message },
     }),
+
+  listMySupportTickets: () => apiRequest("/api/support/my-tickets"),
 
   closeAccount: ({ password, confirmation }) =>
     apiRequest("/api/profile/close-account", {

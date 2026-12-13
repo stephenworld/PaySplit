@@ -22,6 +22,24 @@ export const adminService = {
 
   getUserDetail: (userId) => apiRequest(`/api/admin/users/${userId}`),
 
+  listUserActivities: (userId, { category = "all", search = "", page = 1, limit = 10 } = {}) =>
+    apiRequest(`/api/admin/users/${userId}/activities`, {
+      query: { category, search, page, limit },
+    }),
+
+  listSupportTickets: ({ status = "all", search = "", page = 1, limit = 10 } = {}) =>
+    apiRequest("/api/admin/support", {
+      query: { status, search, page, limit },
+    }),
+
+  getSupportTicket: (ticketId) => apiRequest(`/api/admin/support/${ticketId}`),
+
+  updateSupportTicket: (ticketId, payload) =>
+    apiRequest(`/api/admin/support/${ticketId}`, {
+      method: "PATCH",
+      body: payload,
+    }),
+
   fetchUserKycDocumentBlob: (userId, docId) =>
     apiFetchBlob(`/api/admin/users/${userId}/kyc-documents/${docId}`),
 
@@ -47,7 +65,9 @@ export const adminService = {
     dateFrom = "",
     dateTo = "",
     page = 1,
-    limit = 15,
+    limit = 10,
+    execPage = 1,
+    execLimit = 10,
   } = {}) =>
     apiRequest("/api/admin/transactions", {
       query: {
@@ -58,6 +78,8 @@ export const adminService = {
         date_to: dateTo,
         page,
         limit,
+        exec_page: execPage,
+        exec_limit: execLimit,
       },
     }),
 
@@ -97,7 +119,7 @@ export const adminService = {
       method: "POST",
     }),
 
-  listDestinations: ({ kind = "beneficiaries", search = "", page = 1, limit = 15 } = {}) =>
+  listDestinations: ({ kind = "beneficiaries", search = "", page = 1, limit = 10 } = {}) =>
     apiRequest("/api/admin/destinations", {
       query: { kind, search, page, limit },
     }),
@@ -108,7 +130,7 @@ export const adminService = {
       body: { status },
     }),
 
-  listAuditLogs: ({ page = 1, limit = 20 } = {}) =>
+  listAuditLogs: ({ page = 1, limit = 10 } = {}) =>
     apiRequest("/api/admin/audit-logs", {
       query: { page, limit },
     }),
