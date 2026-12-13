@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useOutletContext } from "react-router";
+import DataTable, { TableStatusPill } from "../../components/DataTable";
 import SplitExecutionDrawer from "../../components/admin/SplitExecutionDrawer";
 import { useAuth } from "../../context/AuthContext";
 import { adminService } from "../../services/adminService";
@@ -21,16 +22,9 @@ function formatToday() {
   });
 }
 
-const EXEC_BADGES = {
-  Completed: "bg-[#ECFDF3] text-[#027A48]",
-  "Partially Completed": "bg-[#FFFAEB] text-[#B54708]",
-  Pending: "bg-[#EFF8FF] text-[#0B5A91]",
-  Failed: "bg-[#FEF3F2] text-[#B42318]",
-};
-
 export default function AdminOverviewPage() {
   const { user } = useAuth();
-  const { setFlaggedCount } = useOutletContext();
+  const { setFlaggedCount, adminRefreshKey = 0 } = useOutletContext();
   const navigate = useNavigate();
 
   const [data, setData] = useState(null);
@@ -39,19 +33,27 @@ export default function AdminOverviewPage() {
   const [userSearch, setUserSearch] = useState("");
   const [paymentSearch, setPaymentSearch] = useState("");
   const [selectedExecution, setSelectedExecution] = useState(null);
+  const prevAdminRefreshRef = useRef(adminRefreshKey);
 
   useEffect(() => {
     let active = true;
+    const isSilent = prevAdminRefreshRef.current !== adminRefreshKey;
+    prevAdminRefreshRef.current = adminRefreshKey;
     const loadOverview = async () => {
-      setLoading(true);
-      setError("");
+      if (!isSilent) {
+        setLoading(true);
+        setError("");
+      }
       try {
         const res = await adminService.getOverview();
         if (!active) return;
+        setError("");
         setData(res);
         setFlaggedCount?.(res?.kpis?.flaggedItems ?? 0);
       } catch (err) {
-        if (active) setError(err?.message || "Could not load admin overview.");
+        if (active && !isSilent) {
+          setError(err?.message || "Could not load admin overview.");
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -60,7 +62,7 @@ export default function AdminOverviewPage() {
     return () => {
       active = false;
     };
-  }, [setFlaggedCount]);
+  }, [setFlaggedCount, adminRefreshKey]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -215,230 +217,171 @@ export default function AdminOverviewPage() {
       {/* Main Two-Panel Grid matching mockup */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* Recent Users */}
-        <section className="flex flex-col justify-between rounded-2xl border border-[#EAECF0] bg-white p-5">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-base font-medium text-[#101828]">Recent Users</h2>
-              <input
-                type="search"
-                value={userSearch}
-                onChange={(e) => setUserSearch(e.target.value)}
-                placeholder="Search"
-                className="min-h-10 md:min-h-0 w-full sm:w-44 rounded-xl border border-[#EAECF0] px-3 py-1.5 text-xs text-[#101828] outline-none focus:border-[#33A7F5]"
-              />
-            </div>
-
-            {loading ? (
-              <div className="mt-4 h-48 animate-pulse rounded-xl bg-gray-100" />
-            ) : filteredUsers.length === 0 ? (
-              <p className="py-12 text-center text-xs text-[#667085]">
-                No registered employees found yet.
-              </p>
-            ) : (
-              <>
-                <div className="mt-4 hidden md:block overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead>
-                      <tr className="bg-[#F9FAFB] text-xs font-medium text-[#667085]">
-                        <th className="rounded-l-lg py-2.5 pl-3">Employee</th>
-                        <th className="py-2.5">Joined</th>
-                        <th className="py-2.5">Verification</th>
-                        <th className="py-2.5">Status</th>
-                        <th className="rounded-r-lg py-2.5 pr-3 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#F2F4F7] text-xs">
-                      {filteredUsers.map((emp) => (
-                        <tr key={emp.id} className="hover:bg-[#F9FAFB]">
-                          <td className="py-3 pl-3">
-                            <p className="font-medium text-[#101828]">{emp.fullName}</p>
-                            <p className="text-[11px] text-[#667085]">{emp.email}</p>
-                          </td>
-                          <td className="py-3 text-[#667085]">{emp.joined}</td>
-                          <td className="py-3 text-[#344054]">{emp.verification}</td>
-                          <td className="py-3">
-                            <span
-                              className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                                emp.status === "Active"
-                                  ? "bg-[#ECFDF3] text-[#027A48]"
-                                  : "bg-[#FEF3F2] text-[#B42318]"
-                              }`}
-                            >
-                              {emp.status}
-                            </span>
-                          </td>
-                          <td className="py-3 pr-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => navigate(`/admin/users/${emp.id}`)}
-                              aria-label={`View ${emp.fullName}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#475467] hover:bg-gray-100 cursor-pointer"
-                            >
-                              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                                <circle cx="12" cy="12" r="2.5" />
-                              </svg>
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+        <DataTable
+          title="Recent Users"
+          className="flex flex-col"
+          searchValue={userSearch}
+          onSearchChange={setUserSearch}
+          searchPlaceholder="Search"
+          searchId="overview-users-search"
+          loading={loading}
+          rows={filteredUsers}
+          getRowKey={(emp) => emp.id}
+          emptyTitle="No registered employees found yet."
+          columns={[
+            {
+              key: "employee",
+              header: "Employee",
+              render: (emp) => (
+                <div>
+                  <p className="font-medium text-[#101828]">{emp.fullName}</p>
+                  <p className="text-[11px] text-[#667085]">{emp.email}</p>
                 </div>
-
-                {/* Mobile cards */}
-                <div className="mt-4 space-y-2.5 md:hidden">
-                  {filteredUsers.map((emp) => (
-                    <button
-                      key={emp.id}
-                      type="button"
-                      onClick={() => navigate(`/admin/users/${emp.id}`)}
-                      className="flex min-h-14 w-full items-center justify-between gap-2 rounded-xl border border-[#EAECF0] p-3 text-left"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-[#101828]">{emp.fullName}</p>
-                        <p className="truncate text-xs text-[#667085]">
-                          {emp.email} &middot; {emp.verification}
-                        </p>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                          emp.status === "Active"
-                            ? "bg-[#ECFDF3] text-[#027A48]"
-                            : "bg-[#FEF3F2] text-[#B42318]"
-                        }`}
-                      >
-                        {emp.status}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-
-          <div className="mt-4 flex items-center justify-between border-t border-[#F2F4F7] pt-3.5 text-xs text-[#667085]">
-            <span>Showing {filteredUsers.length} of {kpis.totalUsers} users</span>
+              ),
+            },
+            {
+              key: "joined",
+              header: "Joined",
+              cellClassName: "text-[#667085]",
+              render: (emp) => emp.joined,
+            },
+            {
+              key: "verification",
+              header: "Verification",
+              cellClassName: "text-[#344054]",
+              render: (emp) => emp.verification,
+            },
+            {
+              key: "status",
+              header: "Status",
+              render: (emp) => <TableStatusPill status={emp.status} />,
+            },
+            {
+              key: "action",
+              header: "Action",
+              align: "right",
+              render: (emp) => (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/admin/users/${emp.id}`)}
+                  aria-label={`View ${emp.fullName}`}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#475467] hover:bg-gray-100 cursor-pointer"
+                >
+                  <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                    <circle cx="12" cy="12" r="2.5" />
+                  </svg>
+                </button>
+              ),
+            },
+          ]}
+          renderMobileCard={(emp) => (
+            <button
+              type="button"
+              onClick={() => navigate(`/admin/users/${emp.id}`)}
+              className="flex min-h-14 w-full items-center justify-between gap-2 rounded-xl border border-[#EAECF0] p-3 text-left"
+            >
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-[#101828]">{emp.fullName}</p>
+                <p className="truncate text-xs text-[#667085]">
+                  {emp.email} &middot; {emp.verification}
+                </p>
+              </div>
+              <TableStatusPill status={emp.status} className="shrink-0" />
+            </button>
+          )}
+          footerSummary={`Showing ${filteredUsers.length} of ${kpis.totalUsers} users`}
+          footerAction={
             <Link to="/admin/users" className="font-medium text-[#33A7F5] hover:underline">
               View Full List &rsaquo;
             </Link>
-          </div>
-        </section>
+          }
+        />
 
         {/* Recent Salary payment */}
-        <section className="flex flex-col justify-between rounded-2xl border border-[#EAECF0] bg-white p-5">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-base font-medium text-[#101828]">
-                Recent Salary payment
-              </h2>
-              <input
-                type="search"
-                value={paymentSearch}
-                onChange={(e) => setPaymentSearch(e.target.value)}
-                placeholder="Search"
-                className="min-h-10 md:min-h-0 w-full sm:w-44 rounded-xl border border-[#EAECF0] px-3 py-1.5 text-xs text-[#101828] outline-none focus:border-[#33A7F5]"
-              />
-            </div>
-
-            {loading ? (
-              <div className="mt-4 h-48 animate-pulse rounded-xl bg-gray-100" />
-            ) : filteredPayments.length === 0 ? (
-              <p className="py-12 text-center text-xs text-[#667085]">
-                No salary executions recorded yet. Initiate a pay-in from Manage Users.
-              </p>
-            ) : (
-              <>
-                <div className="mt-4 hidden md:block overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead>
-                      <tr className="bg-[#F9FAFB] text-xs font-medium text-[#667085]">
-                        <th className="rounded-l-lg py-2.5 pl-3">Employee</th>
-                        <th className="py-2.5">Pay ID</th>
-                        <th className="py-2.5">Status</th>
-                        <th className="py-2.5 text-right">Amount</th>
-                        <th className="rounded-r-lg py-2.5 pr-3 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#F2F4F7] text-xs">
-                      {filteredPayments.map((run) => (
-                        <tr key={run.id} className="hover:bg-[#F9FAFB]">
-                          <td className="py-3 pl-3">
-                            <p className="font-medium text-[#101828]">{run.employeeName}</p>
-                            <p className="text-[11px] text-[#667085]">{run.employeeEmail}</p>
-                          </td>
-                          <td className="py-3 font-mono text-[11px] text-[#344054]">
-                            {run.payId}
-                          </td>
-                          <td className="py-3">
-                            <span
-                              className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                                EXEC_BADGES[run.status] ?? EXEC_BADGES.Completed
-                              }`}
-                            >
-                              {run.status}
-                            </span>
-                          </td>
-                          <td className="py-3 text-right font-semibold text-[#101828]">
-                            {formatNaira(run.submittedAmount, { decimals: 0 })}
-                          </td>
-                          <td className="py-3 pr-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleInspectExecution(run.id)}
-                              aria-label={`Inspect split execution ${run.payId}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#475467] hover:bg-gray-100 cursor-pointer"
-                            >
-                              &rsaquo;
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+        <DataTable
+          title="Recent Salary payment"
+          className="flex flex-col justify-between"
+          searchValue={paymentSearch}
+          onSearchChange={setPaymentSearch}
+          searchPlaceholder="Search"
+          searchId="overview-payments-search"
+          loading={loading}
+          rows={filteredPayments}
+          getRowKey={(run) => run.id}
+          emptyTitle="No salary executions recorded yet. Initiate a pay-in from Manage Users."
+          columns={[
+            {
+              key: "employee",
+              header: "Employee",
+              render: (run) => (
+                <div>
+                  <p className="font-medium text-[#101828]">{run.employeeName}</p>
+                  <p className="text-[11px] text-[#667085]">{run.employeeEmail}</p>
                 </div>
-
-                {/* Mobile cards */}
-                <div className="mt-4 space-y-2.5 md:hidden">
-                  {filteredPayments.map((run) => (
-                    <button
-                      key={run.id}
-                      type="button"
-                      onClick={() => handleInspectExecution(run.id)}
-                      className="flex min-h-14 w-full items-center justify-between gap-2 rounded-xl border border-[#EAECF0] p-3 text-left"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-[#101828]">
-                          {run.employeeName}
-                        </p>
-                        <p className="truncate text-xs text-[#667085]">{run.payId}</p>
-                      </div>
-                      <div className="shrink-0 text-right">
-                        <p className="text-sm font-semibold text-[#101828]">
-                          {formatNaira(run.submittedAmount, { decimals: 0 })}
-                        </p>
-                        <span
-                          className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-medium ${
-                            EXEC_BADGES[run.status] ?? EXEC_BADGES.Completed
-                          }`}
-                        >
-                          {run.status}
-                        </span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-
-          <div className="mt-4 flex items-center justify-between border-t border-[#F2F4F7] pt-3.5 text-xs text-[#667085]">
-            <span>Showing {filteredPayments.length} executions</span>
+              ),
+            },
+            {
+              key: "payId",
+              header: "Pay ID",
+              cellClassName: "font-mono text-[11px] text-[#344054]",
+              render: (run) => run.payId,
+            },
+            {
+              key: "status",
+              header: "Status",
+              render: (run) => <TableStatusPill status={run.status} />,
+            },
+            {
+              key: "amount",
+              header: "Amount",
+              align: "right",
+              cellClassName: "font-semibold text-[#101828]",
+              render: (run) => formatNaira(run.submittedAmount, { decimals: 0 }),
+            },
+            {
+              key: "action",
+              header: "Action",
+              align: "right",
+              render: (run) => (
+                <button
+                  type="button"
+                  onClick={() => handleInspectExecution(run.id)}
+                  aria-label={`Inspect split execution ${run.payId}`}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#475467] hover:bg-gray-100 cursor-pointer"
+                >
+                  &rsaquo;
+                </button>
+              ),
+            },
+          ]}
+          renderMobileCard={(run) => (
+            <button
+              type="button"
+              onClick={() => handleInspectExecution(run.id)}
+              className="flex min-h-14 w-full items-center justify-between gap-2 rounded-xl border border-[#EAECF0] p-3 text-left"
+            >
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-[#101828]">
+                  {run.employeeName}
+                </p>
+                <p className="truncate text-xs text-[#667085]">{run.payId}</p>
+              </div>
+              <div className="shrink-0 text-right">
+                <p className="text-sm font-semibold text-[#101828]">
+                  {formatNaira(run.submittedAmount, { decimals: 0 })}
+                </p>
+                <TableStatusPill status={run.status} />
+              </div>
+            </button>
+          )}
+          footerSummary={`Showing ${filteredPayments.length} executions`}
+          footerAction={
             <Link to="/admin/transactions" className="font-medium text-[#33A7F5] hover:underline">
               View Full Ledger &rsaquo;
             </Link>
-          </div>
-        </section>
+          }
+        />
       </div>
 
       <SplitExecutionDrawer

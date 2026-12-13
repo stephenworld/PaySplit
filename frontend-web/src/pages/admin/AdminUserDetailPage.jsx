@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams } from "react-router";
+import DataTable, { TableCategoryPill, TableStatusPill } from "../../components/DataTable";
 import Modal from "../../components/Modal";
 import { AuthAlert, AuthSubmitButton } from "../../components/auth/AuthFormFields";
 import PaySalaryModal from "../../components/admin/PaySalaryModal";
@@ -27,7 +28,7 @@ const ACCENT_CARD = {
 export default function AdminUserDetailPage() {
   const { userId } = useParams();
   const navigate = useNavigate();
-  const { setFlaggedCount } = useOutletContext() || {};
+  const { setFlaggedCount, adminRefreshKey = 0 } = useOutletContext() || {};
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -53,17 +54,27 @@ export default function AdminUserDetailPage() {
   const [docLoadingId, setDocLoadingId] = useState(null);
 
   const [refreshKey, setRefreshKey] = useState(0);
+  const prevAdminRefreshRef = useRef(adminRefreshKey);
 
   useEffect(() => {
     let active = true;
+    const isSilent = prevAdminRefreshRef.current !== adminRefreshKey;
+    prevAdminRefreshRef.current = adminRefreshKey;
     const loadDetail = async () => {
-      setLoading(true);
-      setError("");
+      if (!isSilent) {
+        setLoading(true);
+        setError("");
+      }
       try {
         const res = await adminService.getUserDetail(userId);
-        if (active) setDetail(res);
+        if (active) {
+          setError("");
+          setDetail(res);
+        }
       } catch (err) {
-        if (active) setError(err?.message || "Could not load user profile.");
+        if (active && !isSilent) {
+          setError(err?.message || "Could not load user profile.");
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -72,7 +83,7 @@ export default function AdminUserDetailPage() {
     return () => {
       active = false;
     };
-  }, [userId, refreshKey]);
+  }, [userId, refreshKey, adminRefreshKey]);
 
   const handleStatusUpdate = async (payload, message) => {
     setBusyAction(true);
@@ -387,154 +398,194 @@ export default function AdminUserDetailPage() {
 
       {/* TAB 1: Transactions */}
       {activeTab === "transactions" && (
-        <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-base font-medium text-[#101828]">Financial Activity</h3>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <input
-                type="search"
-                value={txnSearch}
-                onChange={(e) => setTxnSearch(e.target.value)}
-                placeholder="Search"
-                className="min-h-10 md:min-h-0 w-44 rounded-xl border border-[#EAECF0] px-3 py-1.5 text-xs outline-none focus:border-[#33A7F5]"
-              />
-              <div className="inline-flex rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs">
-                {[
-                  { id: "all", label: "All" },
-                  { id: "wallet", label: "Wallet" },
-                  { id: "beneficiary", label: "Beneficiary" },
-                ].map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setTxnTypeFilter(t.id)}
-                    className={`rounded-lg px-2.5 py-1 cursor-pointer ${
-                      txnTypeFilter === t.id ? "bg-white font-medium text-[#101828] shadow-xs" : "text-[#667085]"
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
+        <DataTable
+          title="Financial Activity"
+          searchValue={txnSearch}
+          onSearchChange={setTxnSearch}
+          searchPlaceholder="Search"
+          searchId="admin-user-detail-txn-search"
+          tabs={[
+            { id: "all", label: "All" },
+            { id: "wallet", label: "Wallet" },
+            { id: "beneficiary", label: "Beneficiary" },
+          ]}
+          activeTab={txnTypeFilter}
+          onTabChange={setTxnTypeFilter}
+          tabsAriaLabel="Filter user transactions by destination type"
+          rows={filteredTxns}
+          getRowKey={(txn) => txn.id}
+          onRowClick={(txn) => setSelectedTxn(txn)}
+          tableMinWidth="min-w-[680px]"
+          emptyTitle="No transactions recorded yet."
+          columns={[
+            {
+              key: "reference",
+              header: "Reference",
+              cellClassName: "font-medium text-[#344054]",
+              render: (txn) => txn.reference,
+            },
+            {
+              key: "destination",
+              header: "Destination",
+              cellClassName: "text-[#101828]",
+              render: (txn) => txn.destination,
+            },
+            {
+              key: "category",
+              header: "Category",
+              render: (txn) => <TableCategoryPill>{txn.category}</TableCategoryPill>,
+            },
+            {
+              key: "date",
+              header: "Date",
+              cellClassName: "text-[#667085]",
+              render: (txn) => txn.date,
+            },
+            {
+              key: "status",
+              header: "Status",
+              render: (txn) => <TableStatusPill status={txn.status} />,
+            },
+            {
+              key: "amount",
+              header: "Amount",
+              align: "right",
+              render: (txn) => (
+                <span
+                  className={`font-semibold ${
+                    txn.direction === "inflow" ? "text-[#12B76A]" : "text-[#F04438]"
+                  }`}
+                >
+                  {txn.direction === "inflow"
+                    ? formatNaira(txn.amount, { decimals: 0 })
+                    : `-${formatNaira(txn.amount, { decimals: 0 })}`}
+                </span>
+              ),
+            },
+          ]}
+          renderMobileCard={(txn) => (
+            <button
+              type="button"
+              onClick={() => setSelectedTxn(txn)}
+              className="flex min-h-14 w-full items-center justify-between gap-2 rounded-xl border border-[#EAECF0] p-3 text-left"
+            >
+              <div className="min-w-0">
+                <p className="truncate text-xs font-medium text-[#101828]">{txn.destination}</p>
+                <p className="truncate text-[11px] text-[#667085]">
+                  {txn.reference} · {txn.date}
+                </p>
               </div>
-            </div>
-          </div>
-
-          {filteredTxns.length === 0 ? (
-            <p className="py-10 text-center text-xs text-[#667085]">No transactions recorded yet.</p>
-          ) : (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[680px] text-left text-xs">
-                <thead>
-                  <tr className="bg-[#F9FAFB] text-[#667085]">
-                    <th className="rounded-l-lg py-2.5 pl-3">Reference</th>
-                    <th className="py-2.5">Destination</th>
-                    <th className="py-2.5">Category</th>
-                    <th className="py-2.5">Date</th>
-                    <th className="py-2.5">Status</th>
-                    <th className="rounded-r-lg py-2.5 pr-3 text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#F2F4F7]">
-                  {filteredTxns.map((txn) => (
-                    <tr
-                      key={txn.id}
-                      onClick={() => setSelectedTxn(txn)}
-                      className="hover:bg-[#F9FAFB] cursor-pointer"
-                    >
-                      <td className="py-3 pl-3 font-medium text-[#344054]">{txn.reference}</td>
-                      <td className="py-3 text-[#101828]">{txn.destination}</td>
-                      <td className="py-3">
-                        <span className="rounded-md bg-[#F2F4F7] px-2 py-0.5 text-[11px]">{txn.category}</span>
-                      </td>
-                      <td className="py-3 text-[#667085]">{txn.date}</td>
-                      <td className="py-3">
-                        <span className="rounded-md bg-[#ECFDF3] px-2 py-0.5 text-[11px] font-medium text-[#027A48]">
-                          {txn.status}
-                        </span>
-                      </td>
-                      <td
-                        className={`py-3 pr-3 text-right font-semibold ${
-                          txn.direction === "inflow" ? "text-[#12B76A]" : "text-[#F04438]"
-                        }`}
-                      >
-                        {txn.direction === "inflow"
-                          ? formatNaira(txn.amount, { decimals: 0 })
-                          : `-${formatNaira(txn.amount, { decimals: 0 })}`}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+              <div className="shrink-0 text-right">
+                <p
+                  className={`text-xs font-semibold tabular-nums ${
+                    txn.direction === "inflow" ? "text-[#12B76A]" : "text-[#F04438]"
+                  }`}
+                >
+                  {txn.direction === "inflow"
+                    ? formatNaira(txn.amount, { decimals: 0 })
+                    : `-${formatNaira(txn.amount, { decimals: 0 })}`}
+                </p>
+                <TableStatusPill status={txn.status} />
+              </div>
+            </button>
           )}
-        </section>
+        />
       )}
 
       {/* TAB 2: Split Rules & Execution Runs */}
       {activeTab === "split" && (
         <div className="space-y-5">
-          <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-base font-medium text-[#101828]">All Split Rules</h3>
-              <div className="inline-flex rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs">
-                {["all", "active", "paused"].map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setRuleFilter(s)}
-                    className={`rounded-lg px-2.5 py-1 capitalize cursor-pointer ${
-                      ruleFilter === s ? "bg-white font-medium text-[#101828] shadow-xs" : "text-[#667085]"
-                    }`}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {filteredRules.length === 0 ? (
-              <p className="py-10 text-center text-xs text-[#667085]">No split rules configured.</p>
-            ) : (
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full min-w-[640px] text-left text-xs">
-                  <thead>
-                    <tr className="bg-[#F9FAFB] text-[#667085]">
-                      <th className="rounded-l-lg py-2.5 pl-3">Rule Name</th>
-                      <th className="py-2.5">Destination</th>
-                      <th className="py-2.5">Priority</th>
-                      <th className="py-2.5">Method</th>
-                      <th className="py-2.5">Status</th>
-                      <th className="rounded-r-lg py-2.5 pr-3 text-right">Allocated This Month</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F2F4F7]">
-                    {filteredRules.map((rule) => {
-                      const monthly =
-                        rule.method === "percentage"
-                          ? Math.round((employee.salaryAmount * rule.value) / 100)
-                          : rule.value;
-                      return (
-                        <tr key={rule.id}>
-                          <td className="py-3 pl-3 font-medium text-[#101828]">{rule.name}</td>
-                          <td className="py-3 text-[#344054]">{rule.destination}</td>
-                          <td className="py-3 text-[#667085]">P{rule.priority}</td>
-                          <td className="py-3 text-[#101828]">
-                            {rule.method === "percentage"
-                              ? `${rule.value}%`
-                              : formatNaira(rule.value, { decimals: 0 })}
-                          </td>
-                          <td className="py-3 capitalize text-[#344054]">{rule.status}</td>
-                          <td className="py-3 pr-3 text-right font-semibold text-[#101828]">
-                            {formatNaira(monthly, { decimals: 0 })}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+          <DataTable
+            title="All Split Rules"
+            tabs={[
+              { id: "all", label: "All" },
+              { id: "active", label: "Active" },
+              { id: "paused", label: "Paused" },
+            ]}
+            activeTab={ruleFilter}
+            onTabChange={setRuleFilter}
+            tabsAriaLabel="Filter user split rules by status"
+            rows={filteredRules}
+            getRowKey={(rule) => rule.id}
+            tableMinWidth="min-w-[640px]"
+            emptyTitle="No split rules configured."
+            columns={[
+              {
+                key: "name",
+                header: "Rule Name",
+                cellClassName: "font-medium text-[#101828]",
+                render: (rule) => rule.name,
+              },
+              {
+                key: "destination",
+                header: "Destination",
+                cellClassName: "text-[#344054]",
+                render: (rule) => rule.destination,
+              },
+              {
+                key: "priority",
+                header: "Priority",
+                cellClassName: "text-[#667085]",
+                render: (rule) => `P${rule.priority}`,
+              },
+              {
+                key: "method",
+                header: "Method",
+                cellClassName: "text-[#101828]",
+                render: (rule) =>
+                  rule.method === "percentage"
+                    ? `${rule.value}%`
+                    : formatNaira(rule.value, { decimals: 0 }),
+              },
+              {
+                key: "status",
+                header: "Status",
+                render: (rule) => <TableStatusPill status={rule.status} />,
+              },
+              {
+                key: "allocated",
+                header: "Allocated This Month",
+                align: "right",
+                cellClassName: "font-semibold text-[#101828]",
+                render: (rule) => {
+                  const monthly =
+                    rule.method === "percentage"
+                      ? Math.round((employee.salaryAmount * rule.value) / 100)
+                      : rule.value;
+                  return formatNaira(monthly, { decimals: 0 });
+                },
+              },
+            ]}
+            renderMobileCard={(rule) => {
+              const monthly =
+                rule.method === "percentage"
+                  ? Math.round((employee.salaryAmount * rule.value) / 100)
+                  : rule.value;
+              return (
+                <div className="rounded-xl border border-[#EAECF0] p-3.5 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-[#101828]">{rule.name}</p>
+                      <p className="truncate text-[11px] text-[#667085]">
+                        {rule.destination} · P{rule.priority}
+                      </p>
+                    </div>
+                    <TableStatusPill status={rule.status} className="shrink-0" />
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-[#667085]">
+                    <span>
+                      {rule.method === "percentage"
+                        ? `${rule.value}%`
+                        : formatNaira(rule.value, { decimals: 0 })}
+                    </span>
+                    <span className="font-semibold text-[#101828] tabular-nums">
+                      {formatNaira(monthly, { decimals: 0 })}
+                    </span>
+                  </div>
+                </div>
+              );
+            }}
+          />
 
           <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
             <h3 className="text-base font-medium text-[#101828]">Split Execution History</h3>
@@ -606,122 +657,142 @@ export default function AdminUserDetailPage() {
             </div>
           )}
 
-          <div className="border-t border-[#F2F4F7] pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-sm sm:text-base font-medium text-[#101828]">All Wallet Activity</h3>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="search"
-                  value={walletSearch}
-                  onChange={(e) => setWalletSearch(e.target.value)}
-                  placeholder="Search"
-                  className="rounded-xl border border-[#EAECF0] px-3 py-1.5 text-xs outline-none"
-                />
-                <div className="inline-flex rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs">
-                  {[
-                    { id: "all", label: "All" },
-                    { id: "inflow", label: "Money in" },
-                    { id: "outflow", label: "Money out" },
-                  ].map((d) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => setWalletDirFilter(d.id)}
-                      className={`rounded-lg px-2.5 py-1 cursor-pointer ${
-                        walletDirFilter === d.id ? "bg-white font-medium text-[#101828] shadow-xs" : "text-[#667085]"
-                      }`}
-                    >
-                      {d.label}
-                    </button>
-                  ))}
+          <DataTable
+            embedded
+            className="border-t border-[#F2F4F7] pt-4"
+            title="All Wallet Activity"
+            searchValue={walletSearch}
+            onSearchChange={setWalletSearch}
+            searchPlaceholder="Search"
+            searchId="admin-user-detail-wallet-search"
+            tabs={[
+              { id: "all", label: "All" },
+              { id: "inflow", label: "Money in" },
+              { id: "outflow", label: "Money out" },
+            ]}
+            activeTab={walletDirFilter}
+            onTabChange={setWalletDirFilter}
+            tabsAriaLabel="Filter user wallet activity by direction"
+            rows={filteredWalletTxns}
+            getRowKey={(t) => t.id}
+            onRowClick={(t) => setSelectedTxn(t)}
+            tableMinWidth="min-w-[600px]"
+            emptyTitle="No wallet activity yet."
+            columns={[
+              {
+                key: "reference",
+                header: "Reference",
+                cellClassName: "font-medium",
+                render: (t) => t.reference,
+              },
+              {
+                key: "destination",
+                header: "Destination",
+                render: (t) => t.destination,
+              },
+              {
+                key: "date",
+                header: "Date",
+                cellClassName: "text-[#667085]",
+                render: (t) => t.date,
+              },
+              {
+                key: "amount",
+                header: "Amount",
+                align: "right",
+                cellClassName: "font-semibold text-[#101828]",
+                render: (t) => formatNaira(t.amount, { decimals: 0 }),
+              },
+            ]}
+            renderMobileCard={(t) => (
+              <button
+                type="button"
+                onClick={() => setSelectedTxn(t)}
+                className="flex min-h-14 w-full items-center justify-between gap-2 rounded-xl border border-[#EAECF0] p-3 text-left"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-[#101828]">{t.destination}</p>
+                  <p className="truncate text-[11px] text-[#667085]">
+                    {t.reference} · {t.date}
+                  </p>
                 </div>
-              </div>
-            </div>
-
-            {filteredWalletTxns.length === 0 ? (
-              <p className="py-8 text-center text-xs text-[#667085]">No wallet activity yet.</p>
-            ) : (
-              <div className="mt-3 overflow-x-auto">
-                <table className="w-full min-w-[600px] text-left text-xs">
-                  <thead>
-                    <tr className="bg-[#F9FAFB] text-[#667085]">
-                      <th className="py-2.5 pl-3">Reference</th>
-                      <th className="py-2.5">Destination</th>
-                      <th className="py-2.5">Date</th>
-                      <th className="py-2.5 pr-3 text-right">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F2F4F7]">
-                    {filteredWalletTxns.map((t) => (
-                      <tr key={t.id} onClick={() => setSelectedTxn(t)} className="hover:bg-[#F9FAFB] cursor-pointer">
-                        <td className="py-3 pl-3 font-medium">{t.reference}</td>
-                        <td className="py-3">{t.destination}</td>
-                        <td className="py-3 text-[#667085]">{t.date}</td>
-                        <td className="py-3 pr-3 text-right font-semibold text-[#101828]">
-                          {formatNaira(t.amount, { decimals: 0 })}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                <span className="shrink-0 text-xs font-semibold text-[#101828] tabular-nums">
+                  {formatNaira(t.amount, { decimals: 0 })}
+                </span>
+              </button>
             )}
-          </div>
+          />
         </div>
       )}
 
       {/* TAB 4: Beneficiary */}
       {activeTab === "beneficiary" && (
-        <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-base font-medium text-[#101828]">All Beneficiary</h3>
-            <div className="inline-flex rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-0.5 text-xs">
-              {["all", "active", "paused"].map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setBenFilter(s)}
-                  className={`rounded-lg px-2.5 py-1 capitalize cursor-pointer ${
-                    benFilter === s ? "bg-white font-medium text-[#101828] shadow-xs" : "text-[#667085]"
-                  }`}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {filteredBeneficiaries.length === 0 ? (
-            <p className="py-10 text-center text-xs text-[#667085]">No beneficiaries saved yet.</p>
-          ) : (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-xs">
-                <thead>
-                  <tr className="bg-[#F9FAFB] text-[#667085]">
-                    <th className="rounded-l-lg py-2.5 pl-3">Recipient / Entity</th>
-                    <th className="py-2.5">Bank Name</th>
-                    <th className="py-2.5">Account Number</th>
-                    <th className="py-2.5">Category</th>
-                    <th className="py-2.5">Next split</th>
-                    <th className="rounded-r-lg py-2.5 pr-3 text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#F2F4F7]">
-                  {filteredBeneficiaries.map((b) => (
-                    <tr key={b.id}>
-                      <td className="py-3 pl-3 font-medium text-[#101828]">{b.name}</td>
-                      <td className="py-3">{b.bankName}</td>
-                      <td className="py-3">*****{String(b.accountNumber).slice(-4)}</td>
-                      <td className="py-3">{b.category}</td>
-                      <td className="py-3">{b.nextSplit}</td>
-                      <td className="py-3 pr-3 text-right capitalize">{b.status}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        <DataTable
+          title="All Beneficiary"
+          tabs={[
+            { id: "all", label: "All" },
+            { id: "active", label: "Active" },
+            { id: "paused", label: "Paused" },
+          ]}
+          activeTab={benFilter}
+          onTabChange={setBenFilter}
+          tabsAriaLabel="Filter user beneficiaries by status"
+          rows={filteredBeneficiaries}
+          getRowKey={(b) => b.id}
+          tableMinWidth="min-w-[640px]"
+          emptyTitle="No beneficiaries saved yet."
+          columns={[
+            {
+              key: "name",
+              header: "Recipient / Entity",
+              cellClassName: "font-medium text-[#101828]",
+              render: (b) => b.name,
+            },
+            {
+              key: "bankName",
+              header: "Bank Name",
+              render: (b) => b.bankName,
+            },
+            {
+              key: "accountNumber",
+              header: "Account Number",
+              render: (b) => `*****${String(b.accountNumber).slice(-4)}`,
+            },
+            {
+              key: "category",
+              header: "Category",
+              render: (b) => <TableCategoryPill>{b.category}</TableCategoryPill>,
+            },
+            {
+              key: "nextSplit",
+              header: "Next split",
+              render: (b) => b.nextSplit,
+            },
+            {
+              key: "status",
+              header: "Status",
+              align: "right",
+              render: (b) => <TableStatusPill status={b.status} />,
+            },
+          ]}
+          renderMobileCard={(b) => (
+            <div className="rounded-xl border border-[#EAECF0] p-3.5 space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-[#101828]">{b.name}</p>
+                  <p className="truncate text-[11px] text-[#667085]">
+                    {b.bankName} · *****{String(b.accountNumber).slice(-4)}
+                  </p>
+                </div>
+                <TableStatusPill status={b.status} className="shrink-0" />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-[#667085]">
+                <TableCategoryPill>{b.category}</TableCategoryPill>
+                <span>Next split: {b.nextSplit}</span>
+              </div>
             </div>
           )}
-        </section>
+        />
       )}
 
       {/* TAB 5: Profile & Verification */}
@@ -862,6 +933,14 @@ export default function AdminUserDetailPage() {
       <TransactionDetailsDrawer
         transaction={selectedTxn}
         onClose={() => setSelectedTxn(null)}
+        onExportReceipt={async (txn) => {
+          try {
+            await adminService.downloadTransactionReceipt(txn);
+            setStatusNotice(`Downloaded PDF receipt for ${txn.reference}.`);
+          } catch (err) {
+            setError(err?.message || "Unable to download transaction receipt.");
+          }
+        }}
       />
       <SplitExecutionDrawer
         execution={selectedExecution}
