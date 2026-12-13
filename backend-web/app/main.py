@@ -24,6 +24,8 @@ from .routers import (
     auth,
     dashboard,
     destinations,
+    events,
+    notifications,
     onboarding,
     payments,
     profile,
@@ -154,5 +156,7 @@ app.include_router(split_rules.router, prefix="/api")
 app.include_router(transactions.router, prefix="/api")
 app.include_router(profile.router, prefix="/api")
 app.include_router(payments.router, prefix="/api")
+app.include_router(notifications.router, prefix="/api")
+app.include_router(events.router, prefix="/api")
 app.include_router(webhooks.router, prefix="/api")
 app.include_router(webhooks.router)

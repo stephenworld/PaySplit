@@ -598,7 +598,7 @@ class PaySplitApiTestCase(unittest.TestCase):
         self.assertEqual(pdf_res.status_code, 200)
         self.assertIn("application/pdf", pdf_res.headers["content-type"])
         self.assertTrue(pdf_res.content.startswith(b"%PDF-1.4"))
-        self.assertIn(b"PaySplit Account Statement", pdf_res.content)
+        self.assertIn(b"Salary & Split Statement", pdf_res.content)
 
         receipt_res = requests.get(
             f"{self.base_url}/api/transactions/{first_txn_id}/receipt",
@@ -608,7 +608,7 @@ class PaySplitApiTestCase(unittest.TestCase):
         self.assertEqual(receipt_res.status_code, 200)
         self.assertIn("application/pdf", receipt_res.headers["content-type"])
         self.assertTrue(receipt_res.content.startswith(b"%PDF-1.4"))
-        self.assertIn(b"PaySplit Transaction Receipt", receipt_res.content)
+        self.assertIn(b"Payment & Split Receipt", receipt_res.content)
 
         # 9. Profile update & password change + login
         prof_res = requests.patch(
@@ -1889,6 +1889,92 @@ class PaySplitApiTestCase(unittest.TestCase):
             self.assertEqual(doc["content_type"], "image/png")
             self.assertEqual(doc["status"], "approved")
             self.assertGreater(doc["file_size"], 0)
+
+    def test_cash_flow_analytics_periods_and_allocation_breakdown(self):
+        from datetime import timedelta
+        from app.routers.dashboard import _build_cash_flow_analytics
+        from app.helpers import utc_now
+
+        now = utc_now()
+        last_month = (now.replace(day=15) - timedelta(days=30)).isoformat()
+        this_month = now.isoformat()
+        txns = [
+            {
+                "type": "wallet",
+                "direction": "outflow",
+                "status": "Success",
+                "amount": 100000.0,
+                "created_at": last_month,
+            },
+            {
+                "type": "wallet",
+                "direction": "outflow",
+                "status": "Success",
+                "amount": 150000.0,
+                "created_at": this_month,
+            },
+            {
+                "type": "beneficiary",
+                "direction": "outflow",
+                "status": "Success",
+                "amount": 50000.0,
+                "created_at": this_month,
+            },
+        ]
+
+        res_6m = _build_cash_flow_analytics(txns, period="6m")
+        self.assertEqual(len(res_6m["series"]), 6)
+        self.assertEqual(res_6m["totalAmount"], 300000.0)
+        self.assertEqual(res_6m["deltaPercent"], 100.0)
+        self.assertTrue(bool(res_6m["rangeLabel"]))
+        latest = res_6m["series"][-1]
+        self.assertEqual(latest["wallets"], 150000.0)
+        self.assertEqual(latest["beneficiaries"], 50000.0)
+        self.assertEqual(latest["walletSharePercent"], 75.0)
+        self.assertEqual(latest["beneficiarySharePercent"], 25.0)
+        self.assertEqual(latest["walletDeltaPercent"], 50.0)
+
+        self.assertEqual(len(_build_cash_flow_analytics(txns, period="7d")["series"]), 7)
+        self.assertEqual(len(_build_cash_flow_analytics(txns, period="30d")["series"]), 6)
+        self.assertEqual(len(_build_cash_flow_analytics(txns, period="3m")["series"]), 3)
+        self.assertEqual(len(_build_cash_flow_analytics(txns, period="12m")["series"]), 12)
+
+        signup_res = requests.post(
+            f"{self.base_url}/api/auth/signup",
+            json={
+                "first_name": "Ngozi",
+                "last_name": "Cashflow",
+                "email": "ngozi.cashflow@example.com",
+                "password": "Password123!",
+            },
+            timeout=5,
+        )
+        self.assertEqual(signup_res.status_code, 201)
+        verify_res = requests.post(
+            f"{self.base_url}/api/auth/verify-otp",
+            json={
+                "email": "ngozi.cashflow@example.com",
+                "code": signup_res.json()["devOtp"],
+                "purpose": "signup",
+            },
+            timeout=5,
+        )
+        self.assertEqual(verify_res.status_code, 200)
+        headers = {"Authorization": f"Bearer {verify_res.json()['accessToken']}"}
+
+        for period, expected_len in [("7d", 7), ("30d", 6), ("3m", 3), ("6m", 6), ("12m", 12)]:
+            res = requests.get(
+                f"{self.base_url}/api/dashboard/summary",
+                params={"period": period},
+                headers=headers,
+                timeout=5,
+            )
+            self.assertEqual(res.status_code, 200, res.text)
+            body = res.json()
+            self.assertEqual(body["cashFlowPeriod"], period)
+            self.assertEqual(len(body["cashFlowSeries"]), expected_len)
+            self.assertIsInstance(body["allocationBreakdown"], list)
+            self.assertEqual(body["cashFlowTotal"], 0.0)
 
 
 if __name__ == "__main__":

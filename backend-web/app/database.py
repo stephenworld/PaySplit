@@ -555,6 +555,14 @@ def init_db() -> None:
         _ensure_column(conn, "salary_profiles", "payment_bank_code", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "salary_profiles", "payment_account_number", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "salary_profiles", "payment_account_name", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "notifications", "title", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "notifications", "event_type", "TEXT NOT NULL DEFAULT 'system'")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON notifications (user_id, is_read, id DESC)"
+        )
+        conn.execute(
+            "UPDATE notifications SET action_path = '/dashboard/transactions' WHERE action_path = '/dashboard/transaction'"
+        )
 
         # Deduplicate any pre-existing multi-rule rows before enforcing one rule per destination
         conn.execute(

@@ -294,13 +294,15 @@ def seed_new_user_records(conn: sqlite3.Connection, user_id: int) -> None:
 
     conn.execute(
         """
-        INSERT INTO notifications (user_id, message, action_label, action_path, created_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO notifications (user_id, title, event_type, message, action_label, action_path, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         (
             user_id,
+            "Complete KYC Verification",
+            "kyc.updated",
             "Welcome to PaySplit! Complete your KYC onboarding to unlock automated salary partitions.",
-            "View",
+            "Complete KYC",
             "/dashboard/onboarding",
             now_iso,
         ),
