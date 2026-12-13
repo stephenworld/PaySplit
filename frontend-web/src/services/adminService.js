@@ -1,4 +1,9 @@
-import { apiFetchBlob, apiRequest, createIdempotencyKey } from "../lib/apiClient";
+import {
+  apiDownload,
+  apiFetchBlob,
+  apiRequest,
+  createIdempotencyKey,
+} from "../lib/apiClient";
 
 export const adminService = {
   login: ({ email, password, remember = false }) =>
@@ -58,6 +63,34 @@ export const adminService = {
 
   getSplitExecution: (executionId) =>
     apiRequest(`/api/admin/splits/${executionId}`),
+
+  exportTransactionsPdf: ({
+    search = "",
+    status = "all",
+    type = "all",
+    dateFrom = "",
+    dateTo = "",
+    filename,
+  } = {}) => {
+    const fallbackDate = new Date().toISOString().slice(0, 10);
+    return apiDownload("/api/admin/transactions/export/pdf", {
+      query: {
+        search,
+        status,
+        type,
+        date_from: dateFrom,
+        date_to: dateTo,
+      },
+      filename: filename || `PaySplit_Payroll_Report_${fallbackDate}.pdf`,
+    });
+  },
+
+  downloadTransactionReceipt: (txn) => {
+    const safeRef = String(txn.reference || txn.id).replace(/\//g, "-");
+    return apiDownload(`/api/admin/transactions/${txn.id}/receipt`, {
+      filename: `PaySplit_Receipt_${safeRef}.pdf`,
+    });
+  },
 
   retryTransaction: (transactionId) =>
     apiRequest(`/api/admin/transactions/${transactionId}/retry`, {

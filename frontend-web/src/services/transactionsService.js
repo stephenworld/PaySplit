@@ -62,9 +62,10 @@ export const transactionsService = {
     beneficiaryId,
     dateFrom,
     dateTo,
-    filename = "paysplit-statement.pdf",
-  } = {}) =>
-    apiDownload("/api/transactions/export/pdf", {
+    filename,
+  } = {}) => {
+    const fallbackDate = new Date().toISOString().slice(0, 10);
+    return apiDownload("/api/transactions/export/pdf", {
       query: {
         search,
         type,
@@ -75,11 +76,14 @@ export const transactionsService = {
         date_from: dateFrom,
         date_to: dateTo,
       },
-      filename,
-    }),
+      filename: filename || `PaySplit_Statement_${fallbackDate}.pdf`,
+    });
+  },
 
-  downloadReceipt: (txn) =>
-    apiDownload(`/api/transactions/${txn.id}/receipt`, {
-      filename: `receipt-${(txn.reference || txn.id).toLowerCase()}.pdf`,
-    }),
+  downloadReceipt: (txn) => {
+    const safeRef = String(txn.reference || txn.id).replace(/\//g, "-");
+    return apiDownload(`/api/transactions/${txn.id}/receipt`, {
+      filename: `PaySplit_Receipt_${safeRef}.pdf`,
+    });
+  },
 };
