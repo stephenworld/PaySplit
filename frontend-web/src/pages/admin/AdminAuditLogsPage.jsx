@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useOutletContext } from "react-router";
 import DataTable, { TableCategoryPill } from "../../components/DataTable";
+import { usePagination } from "../../hooks/usePagination";
 import { adminService } from "../../services/adminService";
 
 function formatActionLabel(action = "") {
@@ -12,12 +13,22 @@ function formatActionLabel(action = "") {
 }
 
 export default function AdminAuditLogsPage() {
-  const [page, setPage] = useState(1);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const { adminRefreshKey = 0 } = useOutletContext() || {};
   const prevAdminRefreshRef = useRef(adminRefreshKey);
+  const {
+    page,
+    pageSize,
+    totalPages,
+    setPage,
+    setPageSize,
+  } = usePagination({
+    initialPageSize: 10,
+    totalItems: data?.total ?? 0,
+    totalPages: data?.totalPages ?? 1,
+  });
 
   useEffect(() => {
     let mounted = true;
@@ -29,7 +40,7 @@ export default function AdminAuditLogsPage() {
         setError("");
       }
       try {
-        const res = await adminService.listAuditLogs({ page, limit: 20 });
+        const res = await adminService.listAuditLogs({ page, limit: pageSize });
         if (mounted) {
           setError("");
           setData(res);
@@ -46,11 +57,10 @@ export default function AdminAuditLogsPage() {
     return () => {
       mounted = false;
     };
-  }, [page, adminRefreshKey]);
+  }, [page, pageSize, adminRefreshKey]);
 
   const items = data?.items ?? [];
   const total = data?.total ?? 0;
-  const totalPages = data?.totalPages ?? 1;
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6 lg:px-10">
@@ -81,6 +91,8 @@ export default function AdminAuditLogsPage() {
         loading={loading}
         rows={items}
         getRowKey={(log) => log.id}
+        tableMinWidth="min-w-[1000px]"
+        cellPaddingX="px-5"
         emptyTitle="No administrative audit events recorded yet."
         columns={[
           {
@@ -125,37 +137,19 @@ export default function AdminAuditLogsPage() {
           {
             key: "summary",
             header: "Summary",
-            cellClassName: "text-[#344054]",
+            headerClassName: "min-w-[320px]",
+            cellClassName: "min-w-[320px] text-[#344054]",
             render: (log) => log.summary,
           },
         ]}
-        renderMobileCard={(log) => (
-          <div className="rounded-xl border border-[#EAECF0] p-3.5 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <TableCategoryPill>{formatActionLabel(log.action)}</TableCategoryPill>
-              <span className="text-[11px] text-[#667085]">{log.date}</span>
-            </div>
-            <p className="text-xs text-[#101828]">{log.summary}</p>
-            <div className="flex items-center justify-between text-[11px] text-[#667085]">
-              <span>Actor: {log.adminEmail}</span>
-              {log.targetType === "user" && log.targetId ? (
-                <Link
-                  to={`/admin/users/${log.targetId}`}
-                  className="font-medium text-[#33A7F5] hover:underline"
-                >
-                  User #{log.targetId}
-                </Link>
-              ) : (
-                <span>
-                  {log.targetType}
-                  {log.targetId ? ` #${log.targetId}` : ""}
-                </span>
-              )}
-            </div>
-          </div>
-        )}
-        footerSummary={`Showing ${items.length} of ${total} audit events`}
-        pagination={{ page, totalPages, onPageChange: setPage }}
+        pagination={{
+          page,
+          pageSize,
+          total,
+          totalPages,
+          onPageChange: setPage,
+          onPageSizeChange: setPageSize,
+        }}
       />
     </div>
   );

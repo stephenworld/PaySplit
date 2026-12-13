@@ -4,6 +4,7 @@ import { useOutletContext } from "react-router";
 import DataTable, { TableCategoryPill, TableStatusPill } from "../../components/DataTable";
 import SplitExecutionDrawer from "../../components/admin/SplitExecutionDrawer";
 import TransactionDetailsDrawer from "../../components/dashboard/transactions/TransactionDetailsDrawer";
+import { usePagination } from "../../hooks/usePagination";
 import { adminService } from "../../services/adminService";
 import { formatNaira } from "../dashboard/dashboardData";
 
@@ -29,9 +30,31 @@ export default function AdminTransactionsPage() {
   const [typeFilter, setTypeFilter] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [page, setPage] = useState(1);
 
   const [data, setData] = useState(null);
+  const {
+    page,
+    pageSize,
+    totalPages,
+    setPage,
+    setPageSize,
+    resetPage,
+  } = usePagination({
+    initialPageSize: 10,
+    totalItems: data?.total ?? 0,
+    totalPages: data?.totalPages ?? 1,
+  });
+  const {
+    page: execPage,
+    pageSize: execPageSize,
+    totalPages: execTotalPages,
+    setPage: setExecPage,
+    setPageSize: setExecPageSize,
+  } = usePagination({
+    initialPageSize: 10,
+    totalItems: data?.executionsMeta?.total ?? 0,
+    totalPages: data?.executionsMeta?.totalPages ?? 1,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -62,7 +85,9 @@ export default function AdminTransactionsPage() {
           dateFrom,
           dateTo,
           page,
-          limit: 15,
+          limit: pageSize,
+          execPage,
+          execLimit: execPageSize,
         });
         if (active) {
           setError("");
@@ -80,7 +105,19 @@ export default function AdminTransactionsPage() {
     return () => {
       active = false;
     };
-  }, [search, statusFilter, typeFilter, dateFrom, dateTo, page, refreshKey, adminRefreshKey]);
+  }, [
+    search,
+    statusFilter,
+    typeFilter,
+    dateFrom,
+    dateTo,
+    page,
+    pageSize,
+    execPage,
+    execPageSize,
+    refreshKey,
+    adminRefreshKey,
+  ]);
 
   const handleOpenExecution = async (executionId) => {
     if (!executionId) return;
@@ -114,7 +151,6 @@ export default function AdminTransactionsPage() {
 
   const items = data?.items ?? [];
   const executions = data?.executions ?? [];
-  const totalPages = data?.totalPages ?? 1;
   const totalCount = data?.total ?? 0;
 
   return (
@@ -209,7 +245,7 @@ export default function AdminTransactionsPage() {
           searchValue={search}
           onSearchChange={(val) => {
             setSearch(val);
-            setPage(1);
+            resetPage();
           }}
           searchPlaceholder="Search reference, employee, or destination"
           searchId="admin-transactions-search"
@@ -220,7 +256,7 @@ export default function AdminTransactionsPage() {
                 value={statusFilter}
                 onChange={(e) => {
                   setStatusFilter(e.target.value);
-                  setPage(1);
+                  resetPage();
                 }}
                 className="h-11 md:h-9 rounded-lg border border-[#EAECF0] bg-white px-2.5 text-base md:text-xs text-[#344054] outline-none focus:border-[#33A7F5]"
               >
@@ -291,6 +327,8 @@ export default function AdminTransactionsPage() {
           rows={items}
           getRowKey={(txn) => txn.id}
           onRowClick={(txn) => setSelectedTxn(txn)}
+          tableMinWidth="min-w-[1040px]"
+          cellPaddingX="px-5"
           emptyTitle="No transactions match the selected filters."
           columns={[
             {
@@ -383,7 +421,7 @@ export default function AdminTransactionsPage() {
                       <button
                         type="button"
                         onClick={() => handleOpenExecution(txn.executionId)}
-                        className="rounded-lg border border-[#EAECF0] px-2.5 py-1 text-[11px] font-medium text-[#344054] hover:border-[#33A7F5] hover:text-[#33A7F5] cursor-pointer"
+                        className="min-h-11 md:min-h-8 whitespace-nowrap rounded-lg border border-[#EAECF0] px-2.5 py-1 text-[11px] font-medium text-[#344054] hover:border-[#33A7F5] hover:text-[#33A7F5] cursor-pointer"
                       >
                         {loadingExecId === txn.executionId ? "..." : "Breakdown"}
                       </button>
@@ -393,7 +431,7 @@ export default function AdminTransactionsPage() {
                         type="button"
                         disabled={retryingId === txn.id}
                         onClick={(e) => handleRetryTransaction(e, txn)}
-                        className="rounded-lg bg-[#33A7F5] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1E96E8] disabled:opacity-50 cursor-pointer"
+                        className="min-h-11 md:min-h-8 whitespace-nowrap rounded-lg bg-[#33A7F5] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1E96E8] disabled:opacity-50 cursor-pointer"
                       >
                         {retryingId === txn.id ? "Retrying..." : "Reconcile"}
                       </button>
@@ -403,67 +441,14 @@ export default function AdminTransactionsPage() {
               },
             },
           ]}
-          renderMobileCard={(txn) => {
-            const canRetry = txn.status === "Failed" || txn.status === "Pending";
-            const signedAmount =
-              txn.direction === "inflow"
-                ? `+${formatNaira(txn.amount, { decimals: 0 })}`
-                : `-${formatNaira(txn.amount, { decimals: 0 })}`;
-            return (
-              <div
-                onClick={() => setSelectedTxn(txn)}
-                className="rounded-xl border border-[#EAECF0] p-3.5 space-y-2 cursor-pointer"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-[#101828] truncate">
-                      {txn.destination}
-                    </p>
-                    <p className="text-[11px] text-[#667085] truncate">
-                      {txn.employeeName || txn.employeeEmail} · {txn.reference}
-                    </p>
-                  </div>
-                  <span
-                    className={`text-xs font-semibold shrink-0 tabular-nums ${
-                      txn.direction === "inflow" ? "text-[#12B76A]" : "text-[#33A7F5]"
-                    }`}
-                  >
-                    {signedAmount}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <span className="text-[#667085]">{txn.date}</span>
-                  <div className="flex items-center gap-2">
-                    <TableStatusPill status={txn.status} />
-                    {txn.executionId && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleOpenExecution(txn.executionId);
-                        }}
-                        className="min-h-11 px-2 text-[#33A7F5] font-medium hover:underline cursor-pointer"
-                      >
-                        {loadingExecId === txn.executionId ? "Opening..." : "Split View"}
-                      </button>
-                    )}
-                    {canRetry && (
-                      <button
-                        type="button"
-                        disabled={retryingId === txn.id}
-                        onClick={(e) => handleRetryTransaction(e, txn)}
-                        className="min-h-11 rounded-md bg-[#33A7F5] px-3 text-[11px] font-medium text-white hover:bg-[#1E96E8] disabled:opacity-50 cursor-pointer"
-                      >
-                        {retryingId === txn.id ? "Retrying..." : "Retry"}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
+          pagination={{
+            page,
+            pageSize,
+            total: totalCount,
+            totalPages,
+            onPageChange: setPage,
+            onPageSizeChange: setPageSize,
           }}
-          footerSummary={`Showing ${items.length} of ${totalCount} ledger entries`}
-          pagination={{ page, totalPages, onPageChange: setPage }}
         />
       ) : (
         <DataTable
@@ -476,6 +461,8 @@ export default function AdminTransactionsPage() {
           loading={loading}
           rows={executions}
           getRowKey={(ex) => ex.id}
+          tableMinWidth="min-w-[1000px]"
+          cellPaddingX="px-5"
           emptyTitle="No salary split executions recorded yet."
           columns={[
             {
@@ -555,41 +542,21 @@ export default function AdminTransactionsPage() {
                 <button
                   type="button"
                   onClick={() => handleOpenExecution(ex.id)}
-                  className="rounded-lg border border-[#EAECF0] px-3 py-1.5 text-[11px] font-medium text-[#344054] hover:border-[#33A7F5] hover:text-[#33A7F5] cursor-pointer"
+                  className="min-h-11 md:min-h-8 whitespace-nowrap rounded-lg border border-[#EAECF0] px-3 py-1.5 text-[11px] font-medium text-[#344054] hover:border-[#33A7F5] hover:text-[#33A7F5] cursor-pointer"
                 >
                   {loadingExecId === ex.id ? "Loading..." : "Breakdown"}
                 </button>
               ),
             },
           ]}
-          renderMobileCard={(ex) => (
-            <div className="rounded-xl border border-[#EAECF0] p-3.5 space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-[#101828]">
-                    {ex.employeeName || ex.employeeEmail}
-                  </p>
-                  <p className="truncate text-[11px] text-[#667085]">
-                    {ex.payId} · {ex.date}
-                  </p>
-                </div>
-                <span className="shrink-0 text-xs font-semibold text-[#101828] tabular-nums">
-                  {formatNaira(ex.submittedAmount, { decimals: 0 })}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <TableStatusPill status={ex.status} />
-                <button
-                  type="button"
-                  onClick={() => handleOpenExecution(ex.id)}
-                  className="min-h-11 rounded-lg bg-[#33A7F5] px-3 text-[11px] font-medium text-white cursor-pointer"
-                >
-                  {loadingExecId === ex.id ? "Loading..." : "View Breakdown"}
-                </button>
-              </div>
-            </div>
-          )}
-          footerSummary={`Showing ${executions.length} executions`}
+          pagination={{
+            page: execPage,
+            pageSize: execPageSize,
+            total: data?.executionsMeta?.total ?? executions.length,
+            totalPages: execTotalPages,
+            onPageChange: setExecPage,
+            onPageSizeChange: setExecPageSize,
+          }}
         />
       )}
 

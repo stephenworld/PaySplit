@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useOutletContext } from "react-router";
+import CurrencyInput from "../../../components/CurrencyInput";
 import Modal from "../../../components/Modal";
 import { AuthAlert, AuthSubmitButton } from "../../../components/auth/AuthFormFields";
 import ChangePasswordModal from "../../../components/dashboard/profile/ChangePasswordModal";
 import ProfileSidebar from "../../../components/dashboard/profile/ProfileSidebar";
 import { useAuth } from "../../../context/AuthContext";
 import { profileService } from "../../../services/profileService";
+import { formatMoneyInput, parseMoneyInput } from "../../../utils/currency";
 import { PAYDAY_OPTIONS } from "../dashboardData";
 
 const NOTIFICATION_CHANNELS = [
@@ -57,7 +59,9 @@ export default function Profile() {
     phone: dashboardState.user.phone,
     employer: dashboardState.salaryIncome.employer,
     currency: dashboardState.salaryIncome.currency,
-    monthlySalary: String(dashboardState.salaryIncome.monthlySalary || ""),
+    monthlySalary: dashboardState.salaryIncome.monthlySalary
+      ? formatMoneyInput(dashboardState.salaryIncome.monthlySalary)
+      : "",
     expectedPayday: dashboardState.salaryIncome.expectedPayday,
   });
 
@@ -70,9 +74,12 @@ export default function Profile() {
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [supportModalOpen, setSupportModalOpen] = useState(false);
   const [supportSubject, setSupportSubject] = useState("");
+  const [supportCategory, setSupportCategory] = useState("general");
   const [supportMessage, setSupportMessage] = useState("");
   const [supportError, setSupportError] = useState("");
   const [supportBusy, setSupportBusy] = useState(false);
+  const [myTickets, setMyTickets] = useState([]);
+  const [loadingTickets, setLoadingTickets] = useState(true);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [closePassword, setClosePassword] = useState("");
   const [closeConfirmText, setCloseConfirmText] = useState("");
@@ -98,7 +105,7 @@ export default function Profile() {
             employer: res.salaryIncome.employer,
             currency: res.salaryIncome.currency,
             monthlySalary: res.salaryIncome.monthlySalary
-              ? String(res.salaryIncome.monthlySalary)
+              ? formatMoneyInput(res.salaryIncome.monthlySalary)
               : "",
             expectedPayday: res.salaryIncome.expectedPayday,
           });
@@ -111,6 +118,20 @@ export default function Profile() {
       })
       .finally(() => {
         if (!cancelled) setLoadingProfile(false);
+      });
+
+    profileService
+      .listMySupportTickets()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.items)) {
+          setMyTickets(res.items);
+        }
+      })
+      .catch(() => {
+        // Non-blocking support history load
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingTickets(false);
       });
 
     return () => {
@@ -126,7 +147,8 @@ export default function Profile() {
     formState.phone !== profileUser.phone ||
     formState.employer !== salarySource.employer ||
     formState.currency !== salarySource.currency ||
-    Number(formState.monthlySalary || 0) !== salarySource.monthlySalary ||
+    parseMoneyInput(formState.monthlySalary) !==
+      Number(salarySource.monthlySalary || 0) ||
     formState.expectedPayday !== salarySource.expectedPayday;
 
   const handleFieldChange = (field, value) => {
@@ -145,7 +167,7 @@ export default function Profile() {
       employer: salarySource.employer,
       currency: salarySource.currency,
       monthlySalary: salarySource.monthlySalary
-        ? String(salarySource.monthlySalary)
+        ? formatMoneyInput(salarySource.monthlySalary)
         : "",
       expectedPayday: salarySource.expectedPayday,
     });
@@ -162,9 +184,7 @@ export default function Profile() {
       setFormError("Please enter a valid email address.");
       return;
     }
-    const parsedSalary = Number(
-      String(formState.monthlySalary || "0").replace(/,/g, ""),
-    );
+    const parsedSalary = parseMoneyInput(formState.monthlySalary);
     if (Number.isNaN(parsedSalary) || parsedSalary < 0) {
       setFormError("Monthly salary amount cannot be negative.");
       return;
@@ -439,21 +459,17 @@ export default function Profile() {
                           </option>
                         ))}
                       </select>
-                      <div className="flex w-full items-center px-3.5">
-                        <span className="mr-1 text-sm text-[#667085]">₦</span>
-                        <input
-                          id="profile-salary"
-                          type="number"
-                          min="0"
-                          disabled={savingForm}
-                          placeholder="0"
-                          value={formState.monthlySalary}
-                          onChange={(e) =>
-                            handleFieldChange("monthlySalary", e.target.value)
-                          }
-                          className="w-full py-2.5 text-sm text-[#101828] outline-none"
-                        />
-                      </div>
+                      <CurrencyInput
+                        id="profile-salary"
+                        bare
+                        prefix="₦"
+                        disabled={savingForm}
+                        placeholder="0"
+                        value={formState.monthlySalary}
+                        onValueChange={(val) =>
+                          handleFieldChange("monthlySalary", val)
+                        }
+                      />
                     </div>
                   </div>
 
@@ -611,6 +627,62 @@ export default function Profile() {
                 </button>
               </div>
             </section>
+
+            <section>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-medium text-[#101828]">
+                  Support Requests
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSupportError("");
+                    setSupportModalOpen(true);
+                  }}
+                  className="text-xs font-medium text-[#33A7F5] hover:underline cursor-pointer"
+                >
+                  + New ticket
+                </button>
+              </div>
+
+              {loadingTickets ? (
+                <div className="mt-3 h-16 animate-pulse rounded-xl bg-gray-100" />
+              ) : myTickets.length === 0 ? (
+                <p className="mt-3 rounded-xl border border-dashed border-[#EAECF0] px-4 py-3 text-xs text-[#667085]">
+                  No support requests submitted yet. Click &ldquo;Contact support&rdquo; if you need help.
+                </p>
+              ) : (
+                <div className="mt-3 space-y-2.5">
+                  {myTickets.slice(0, 5).map((ticket) => (
+                    <div
+                      key={ticket.id}
+                      className="rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-4 py-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-medium text-[#101828]">
+                          <span className="mr-1.5 font-mono text-[11px] text-[#667085]">
+                            {ticket.ticketId}
+                          </span>
+                          {ticket.subject}
+                        </p>
+                        <span className="inline-flex items-center rounded-full bg-[#EFF8FF] px-2.5 py-0.5 text-[11px] font-medium text-[#0B5A91]">
+                          {ticket.statusLabel}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-[#667085]">
+                        {ticket.categoryLabel} &middot; {ticket.createdAt}
+                      </p>
+                      {ticket.adminResponse && (
+                        <div className="mt-2 rounded-lg border border-[#D1E9FF] bg-white px-3 py-2 text-xs text-[#344054]">
+                          <span className="font-medium text-[#0B5A91]">Support Reply: </span>
+                          {ticket.adminResponse}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </form>
         </div>
       </div>
@@ -661,9 +733,14 @@ export default function Profile() {
               try {
                 const res = await profileService.submitSupportRequest({
                   subject: supportSubject.trim(),
+                  category: supportCategory,
                   message: supportMessage.trim(),
                 });
+                if (res?.ticket) {
+                  setMyTickets((prev) => [res.ticket, ...prev]);
+                }
                 setSupportSubject("");
+                setSupportCategory("general");
                 setSupportMessage("");
                 setSupportModalOpen(false);
                 setStatusMessage(
@@ -678,6 +755,25 @@ export default function Profile() {
             noValidate
             className="mt-4 space-y-3.5"
           >
+            <div>
+              <label htmlFor="support-category" className="mb-1 block text-xs font-medium text-[#344054]">
+                Category
+              </label>
+              <select
+                id="support-category"
+                disabled={supportBusy}
+                value={supportCategory}
+                onChange={(e) => setSupportCategory(e.target.value)}
+                className="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base md:text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              >
+                <option value="general">General</option>
+                <option value="onboarding">Onboarding &amp; KYC</option>
+                <option value="splits">Split Rules</option>
+                <option value="transfers">Transfers &amp; Payouts</option>
+                <option value="account">Account &amp; Security</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
             <div>
               <label htmlFor="support-subject" className="mb-1 block text-xs font-medium text-[#344054]">
                 Subject

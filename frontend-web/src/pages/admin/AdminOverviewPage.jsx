@@ -227,6 +227,8 @@ export default function AdminOverviewPage() {
           loading={loading}
           rows={filteredUsers}
           getRowKey={(emp) => emp.id}
+          tableMinWidth="min-w-[760px]"
+          cellPaddingX="px-4 sm:px-5"
           emptyTitle="No registered employees found yet."
           columns={[
             {
@@ -265,7 +267,7 @@ export default function AdminOverviewPage() {
                   type="button"
                   onClick={() => navigate(`/admin/users/${emp.id}`)}
                   aria-label={`View ${emp.fullName}`}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#475467] hover:bg-gray-100 cursor-pointer"
+                  className="inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg text-[#475467] hover:bg-gray-100 cursor-pointer"
                 >
                   <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
@@ -275,21 +277,7 @@ export default function AdminOverviewPage() {
               ),
             },
           ]}
-          renderMobileCard={(emp) => (
-            <button
-              type="button"
-              onClick={() => navigate(`/admin/users/${emp.id}`)}
-              className="flex min-h-14 w-full items-center justify-between gap-2 rounded-xl border border-[#EAECF0] p-3 text-left"
-            >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-[#101828]">{emp.fullName}</p>
-                <p className="truncate text-xs text-[#667085]">
-                  {emp.email} &middot; {emp.verification}
-                </p>
-              </div>
-              <TableStatusPill status={emp.status} className="shrink-0" />
-            </button>
-          )}
+          showPageSizeSelector={false}
           footerSummary={`Showing ${filteredUsers.length} of ${kpis.totalUsers} users`}
           footerAction={
             <Link to="/admin/users" className="font-medium text-[#33A7F5] hover:underline">
@@ -309,6 +297,8 @@ export default function AdminOverviewPage() {
           loading={loading}
           rows={filteredPayments}
           getRowKey={(run) => run.id}
+          tableMinWidth="min-w-[760px]"
+          cellPaddingX="px-4 sm:px-5"
           emptyTitle="No salary executions recorded yet. Initiate a pay-in from Manage Users."
           columns={[
             {
@@ -348,33 +338,14 @@ export default function AdminOverviewPage() {
                   type="button"
                   onClick={() => handleInspectExecution(run.id)}
                   aria-label={`Inspect split execution ${run.payId}`}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#475467] hover:bg-gray-100 cursor-pointer"
+                  className="inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg text-[#475467] hover:bg-gray-100 cursor-pointer"
                 >
                   &rsaquo;
                 </button>
               ),
             },
           ]}
-          renderMobileCard={(run) => (
-            <button
-              type="button"
-              onClick={() => handleInspectExecution(run.id)}
-              className="flex min-h-14 w-full items-center justify-between gap-2 rounded-xl border border-[#EAECF0] p-3 text-left"
-            >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-[#101828]">
-                  {run.employeeName}
-                </p>
-                <p className="truncate text-xs text-[#667085]">{run.payId}</p>
-              </div>
-              <div className="shrink-0 text-right">
-                <p className="text-sm font-semibold text-[#101828]">
-                  {formatNaira(run.submittedAmount, { decimals: 0 })}
-                </p>
-                <TableStatusPill status={run.status} />
-              </div>
-            </button>
-          )}
+          showPageSizeSelector={false}
           footerSummary={`Showing ${filteredPayments.length} executions`}
           footerAction={
             <Link to="/admin/transactions" className="font-medium text-[#33A7F5] hover:underline">

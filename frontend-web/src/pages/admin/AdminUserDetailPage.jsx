@@ -7,6 +7,7 @@ import PaySalaryModal from "../../components/admin/PaySalaryModal";
 import SalaryPaidConfirmationModal from "../../components/admin/SalaryPaidConfirmationModal";
 import SplitExecutionDrawer from "../../components/admin/SplitExecutionDrawer";
 import TransactionDetailsDrawer from "../../components/dashboard/transactions/TransactionDetailsDrawer";
+import { usePagination } from "../../hooks/usePagination";
 import { adminService } from "../../services/adminService";
 import { KYC_STATUS_META, formatNaira } from "../dashboard/dashboardData";
 
@@ -16,6 +17,15 @@ const DETAIL_TABS = [
   { id: "wallets", label: "Wallets" },
   { id: "beneficiary", label: "Beneficiary" },
   { id: "profile", label: "Profile & Verification" },
+  { id: "activity", label: "User Activity" },
+];
+
+const ACTIVITY_CATEGORY_TABS = [
+  { id: "all", label: "All" },
+  { id: "auth_kyc", label: "Auth & KYC" },
+  { id: "payments_splits", label: "Payments & Splits" },
+  { id: "rules_destinations", label: "Rules & Destinations" },
+  { id: "support", label: "Support" },
 ];
 
 const ACCENT_CARD = {
@@ -41,6 +51,25 @@ export default function AdminUserDetailPage() {
   const [walletSearch, setWalletSearch] = useState("");
   const [walletDirFilter, setWalletDirFilter] = useState("all");
   const [benFilter, setBenFilter] = useState("all");
+
+  const [activityCategory, setActivityCategory] = useState("all");
+  const [activitySearch, setActivitySearch] = useState("");
+  const [activitiesData, setActivitiesData] = useState(null);
+  const [activitiesLoading, setActivitiesLoading] = useState(false);
+  const [activitiesError, setActivitiesError] = useState("");
+  const [expandedActivityId, setExpandedActivityId] = useState(null);
+  const {
+    page: activityPage,
+    pageSize: activityPageSize,
+    totalPages: activityTotalPages,
+    setPage: setActivityPage,
+    setPageSize: setActivityPageSize,
+    resetPage: resetActivityPage,
+  } = usePagination({
+    initialPageSize: 10,
+    totalItems: activitiesData?.total ?? 0,
+    totalPages: activitiesData?.totalPages ?? 1,
+  });
 
   const [selectedTxn, setSelectedTxn] = useState(null);
   const [selectedExecution, setSelectedExecution] = useState(null);
@@ -84,6 +113,51 @@ export default function AdminUserDetailPage() {
       active = false;
     };
   }, [userId, refreshKey, adminRefreshKey]);
+
+  const prevActivityAdminRefreshRef = useRef(adminRefreshKey);
+  useEffect(() => {
+    if (activeTab !== "activity") return undefined;
+    let active = true;
+    const isSilent = prevActivityAdminRefreshRef.current !== adminRefreshKey;
+    prevActivityAdminRefreshRef.current = adminRefreshKey;
+    const loadActivities = async () => {
+      if (!isSilent) {
+        setActivitiesLoading(true);
+        setActivitiesError("");
+      }
+      try {
+        const res = await adminService.listUserActivities(userId, {
+          category: activityCategory,
+          search: activitySearch,
+          page: activityPage,
+          limit: activityPageSize,
+        });
+        if (active) {
+          setActivitiesError("");
+          setActivitiesData(res);
+        }
+      } catch (err) {
+        if (active && !isSilent) {
+          setActivitiesError(err?.message || "Could not load user activity log.");
+        }
+      } finally {
+        if (active) setActivitiesLoading(false);
+      }
+    };
+    loadActivities();
+    return () => {
+      active = false;
+    };
+  }, [
+    userId,
+    activeTab,
+    activityCategory,
+    activitySearch,
+    activityPage,
+    activityPageSize,
+    refreshKey,
+    adminRefreshKey,
+  ]);
 
   const handleStatusUpdate = async (payload, message) => {
     setBusyAction(true);
@@ -415,7 +489,8 @@ export default function AdminUserDetailPage() {
           rows={filteredTxns}
           getRowKey={(txn) => txn.id}
           onRowClick={(txn) => setSelectedTxn(txn)}
-          tableMinWidth="min-w-[680px]"
+          tableMinWidth="min-w-[820px]"
+          cellPaddingX="px-5"
           emptyTitle="No transactions recorded yet."
           columns={[
             {
@@ -450,6 +525,7 @@ export default function AdminUserDetailPage() {
               key: "amount",
               header: "Amount",
               align: "right",
+              cellClassName: "whitespace-nowrap tabular-nums",
               render: (txn) => (
                 <span
                   className={`font-semibold ${
@@ -463,32 +539,6 @@ export default function AdminUserDetailPage() {
               ),
             },
           ]}
-          renderMobileCard={(txn) => (
-            <button
-              type="button"
-              onClick={() => setSelectedTxn(txn)}
-              className="flex min-h-14 w-full items-center justify-between gap-2 rounded-xl border border-[#EAECF0] p-3 text-left"
-            >
-              <div className="min-w-0">
-                <p className="truncate text-xs font-medium text-[#101828]">{txn.destination}</p>
-                <p className="truncate text-[11px] text-[#667085]">
-                  {txn.reference} · {txn.date}
-                </p>
-              </div>
-              <div className="shrink-0 text-right">
-                <p
-                  className={`text-xs font-semibold tabular-nums ${
-                    txn.direction === "inflow" ? "text-[#12B76A]" : "text-[#F04438]"
-                  }`}
-                >
-                  {txn.direction === "inflow"
-                    ? formatNaira(txn.amount, { decimals: 0 })
-                    : `-${formatNaira(txn.amount, { decimals: 0 })}`}
-                </p>
-                <TableStatusPill status={txn.status} />
-              </div>
-            </button>
-          )}
         />
       )}
 
@@ -507,7 +557,8 @@ export default function AdminUserDetailPage() {
             tabsAriaLabel="Filter user split rules by status"
             rows={filteredRules}
             getRowKey={(rule) => rule.id}
-            tableMinWidth="min-w-[640px]"
+            tableMinWidth="min-w-[820px]"
+            cellPaddingX="px-5"
             emptyTitle="No split rules configured."
             columns={[
               {
@@ -546,7 +597,7 @@ export default function AdminUserDetailPage() {
                 key: "allocated",
                 header: "Allocated This Month",
                 align: "right",
-                cellClassName: "font-semibold text-[#101828]",
+                cellClassName: "font-semibold text-[#101828] whitespace-nowrap tabular-nums",
                 render: (rule) => {
                   const monthly =
                     rule.method === "percentage"
@@ -556,35 +607,6 @@ export default function AdminUserDetailPage() {
                 },
               },
             ]}
-            renderMobileCard={(rule) => {
-              const monthly =
-                rule.method === "percentage"
-                  ? Math.round((employee.salaryAmount * rule.value) / 100)
-                  : rule.value;
-              return (
-                <div className="rounded-xl border border-[#EAECF0] p-3.5 space-y-1.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-medium text-[#101828]">{rule.name}</p>
-                      <p className="truncate text-[11px] text-[#667085]">
-                        {rule.destination} · P{rule.priority}
-                      </p>
-                    </div>
-                    <TableStatusPill status={rule.status} className="shrink-0" />
-                  </div>
-                  <div className="flex items-center justify-between text-xs text-[#667085]">
-                    <span>
-                      {rule.method === "percentage"
-                        ? `${rule.value}%`
-                        : formatNaira(rule.value, { decimals: 0 })}
-                    </span>
-                    <span className="font-semibold text-[#101828] tabular-nums">
-                      {formatNaira(monthly, { decimals: 0 })}
-                    </span>
-                  </div>
-                </div>
-              );
-            }}
           />
 
           <section className="rounded-2xl border border-[#EAECF0] bg-white p-5">
@@ -676,7 +698,8 @@ export default function AdminUserDetailPage() {
             rows={filteredWalletTxns}
             getRowKey={(t) => t.id}
             onRowClick={(t) => setSelectedTxn(t)}
-            tableMinWidth="min-w-[600px]"
+            tableMinWidth="min-w-[760px]"
+            cellPaddingX="px-5"
             emptyTitle="No wallet activity yet."
             columns={[
               {
@@ -700,27 +723,10 @@ export default function AdminUserDetailPage() {
                 key: "amount",
                 header: "Amount",
                 align: "right",
-                cellClassName: "font-semibold text-[#101828]",
+                cellClassName: "font-semibold text-[#101828] whitespace-nowrap tabular-nums",
                 render: (t) => formatNaira(t.amount, { decimals: 0 }),
               },
             ]}
-            renderMobileCard={(t) => (
-              <button
-                type="button"
-                onClick={() => setSelectedTxn(t)}
-                className="flex min-h-14 w-full items-center justify-between gap-2 rounded-xl border border-[#EAECF0] p-3 text-left"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-[#101828]">{t.destination}</p>
-                  <p className="truncate text-[11px] text-[#667085]">
-                    {t.reference} · {t.date}
-                  </p>
-                </div>
-                <span className="shrink-0 text-xs font-semibold text-[#101828] tabular-nums">
-                  {formatNaira(t.amount, { decimals: 0 })}
-                </span>
-              </button>
-            )}
           />
         </div>
       )}
@@ -739,7 +745,8 @@ export default function AdminUserDetailPage() {
           tabsAriaLabel="Filter user beneficiaries by status"
           rows={filteredBeneficiaries}
           getRowKey={(b) => b.id}
-          tableMinWidth="min-w-[640px]"
+          tableMinWidth="min-w-[820px]"
+          cellPaddingX="px-5"
           emptyTitle="No beneficiaries saved yet."
           columns={[
             {
@@ -775,23 +782,6 @@ export default function AdminUserDetailPage() {
               render: (b) => <TableStatusPill status={b.status} />,
             },
           ]}
-          renderMobileCard={(b) => (
-            <div className="rounded-xl border border-[#EAECF0] p-3.5 space-y-1.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-[#101828]">{b.name}</p>
-                  <p className="truncate text-[11px] text-[#667085]">
-                    {b.bankName} · *****{String(b.accountNumber).slice(-4)}
-                  </p>
-                </div>
-                <TableStatusPill status={b.status} className="shrink-0" />
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-[#667085]">
-                <TableCategoryPill>{b.category}</TableCategoryPill>
-                <span>Next split: {b.nextSplit}</span>
-              </div>
-            </div>
-          )}
         />
       )}
 
@@ -928,6 +918,105 @@ export default function AdminUserDetailPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB 6: User Activity */}
+      {activeTab === "activity" && (
+        <DataTable
+          title="User Activity Log"
+          searchValue={activitySearch}
+          onSearchChange={(val) => {
+            setActivitySearch(val);
+            resetActivityPage();
+          }}
+          searchPlaceholder="Search action or metadata..."
+          searchId="admin-user-activity-search"
+          tabs={ACTIVITY_CATEGORY_TABS}
+          activeTab={activityCategory}
+          onTabChange={(tabId) => {
+            setActivityCategory(tabId);
+            resetActivityPage();
+          }}
+          tabsAriaLabel="Filter user activities by category"
+          loading={activitiesLoading}
+          error={activitiesError}
+          rows={activitiesData?.items ?? []}
+          getRowKey={(act) => act.id}
+          tableMinWidth="min-w-[1000px]"
+          cellPaddingX="px-5"
+          emptyTitle="No activity recorded for this filter yet."
+          emptyDescription="Key user events (logins, KYC steps, split updates, deposits, and support tickets) appear here live."
+          columns={[
+            {
+              key: "createdAt",
+              header: "Timestamp",
+              cellClassName: "whitespace-nowrap text-[#667085]",
+              render: (act) => act.createdAt,
+            },
+            {
+              key: "category",
+              header: "Category",
+              render: (act) => (
+                <TableCategoryPill>{act.categoryLabel}</TableCategoryPill>
+              ),
+            },
+            {
+              key: "description",
+              header: "Action & Details",
+              headerClassName: "min-w-[300px]",
+              render: (act) => {
+                const hasMeta =
+                  act.metadata && Object.keys(act.metadata).length > 0;
+                const isExpanded = expandedActivityId === act.id;
+                return (
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-[#101828]">
+                        {act.description}
+                      </span>
+                      <span className="rounded bg-[#F2F4F7] px-1.5 py-0.5 font-mono text-[10px] text-[#475467]">
+                        {act.action}
+                      </span>
+                    </div>
+                    {hasMeta && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedActivityId(isExpanded ? null : act.id)
+                          }
+                          className="text-[11px] font-medium text-[#33A7F5] hover:underline cursor-pointer"
+                        >
+                          {isExpanded ? "Hide metadata" : "Inspect metadata"}
+                        </button>
+                        {isExpanded && (
+                          <pre className="mt-1.5 max-w-[460px] overflow-x-auto rounded-lg border border-[#EAECF0] bg-[#F9FAFB] p-2.5 font-mono text-[11px] text-[#344054]">
+                            {JSON.stringify(act.metadata, null, 2)}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              },
+            },
+            {
+              key: "ipAddress",
+              header: "IP Address",
+              align: "right",
+              cellClassName: "whitespace-nowrap font-mono text-[11px] text-[#667085]",
+              render: (act) => act.ipAddress || "—",
+            },
+          ]}
+          pagination={{
+            page: activityPage,
+            pageSize: activityPageSize,
+            total: activitiesData?.total ?? 0,
+            totalPages: activityTotalPages,
+            onPageChange: setActivityPage,
+            onPageSizeChange: setActivityPageSize,
+          }}
+        />
       )}
 
       <TransactionDetailsDrawer

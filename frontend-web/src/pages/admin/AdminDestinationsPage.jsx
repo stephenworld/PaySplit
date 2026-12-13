@@ -1,15 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useOutletContext } from "react-router";
 import DataTable, { TableCategoryPill, TableStatusPill } from "../../components/DataTable";
+import { usePagination } from "../../hooks/usePagination";
 import { adminService } from "../../services/adminService";
 import { formatNaira } from "../dashboard/dashboardData";
 
 export default function AdminDestinationsPage() {
   const [kind, setKind] = useState("beneficiaries");
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
 
   const [data, setData] = useState(null);
+  const {
+    page,
+    pageSize,
+    totalPages,
+    setPage,
+    setPageSize,
+    resetPage,
+  } = usePagination({
+    initialPageSize: 10,
+    totalItems: data?.total ?? 0,
+    totalPages: data?.totalPages ?? 1,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -33,7 +45,7 @@ export default function AdminDestinationsPage() {
           kind,
           search,
           page,
-          limit: 15,
+          limit: pageSize,
         });
         if (active) {
           setError("");
@@ -51,7 +63,7 @@ export default function AdminDestinationsPage() {
     return () => {
       active = false;
     };
-  }, [kind, search, page, refreshKey, adminRefreshKey]);
+  }, [kind, search, page, pageSize, refreshKey, adminRefreshKey]);
 
   const handleToggleBeneficiary = async (beneficiary) => {
     const nextStatus = beneficiary.status === "paused" ? "active" : "paused";
@@ -70,7 +82,6 @@ export default function AdminDestinationsPage() {
   };
 
   const items = data?.items ?? [];
-  const totalPages = data?.totalPages ?? 1;
   const totalCount = data?.total ?? 0;
 
   return (
@@ -97,7 +108,7 @@ export default function AdminDestinationsPage() {
               type="button"
               onClick={() => {
                 setKind(tab.id);
-                setPage(1);
+                resetPage();
                 setFeedback("");
               }}
               className={`min-h-[38px] rounded-lg px-4 text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
@@ -129,7 +140,7 @@ export default function AdminDestinationsPage() {
         searchValue={search}
         onSearchChange={(val) => {
           setSearch(val);
-          setPage(1);
+          resetPage();
         }}
         searchPlaceholder={
           kind === "beneficiaries"
@@ -140,6 +151,8 @@ export default function AdminDestinationsPage() {
         loading={loading}
         rows={items}
         getRowKey={(row) => row.id}
+        tableMinWidth="min-w-[1000px]"
+        cellPaddingX="px-5"
         emptyTitle={`No ${kind} found.`}
         columns={
           kind === "beneficiaries"
@@ -208,7 +221,7 @@ export default function AdminDestinationsPage() {
                         type="button"
                         disabled={togglingId === b.id}
                         onClick={() => handleToggleBeneficiary(b)}
-                        className={`rounded-lg px-3 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50 ${
+                        className={`min-h-11 md:min-h-8 whitespace-nowrap rounded-lg px-3 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50 ${
                           isPaused
                             ? "bg-[#ECFDF3] text-[#027A48] hover:bg-[#D1FADF]"
                             : "bg-[#FEF3F2] text-[#B42318] hover:bg-[#FEE4E2]"
@@ -272,73 +285,14 @@ export default function AdminDestinationsPage() {
                 },
               ]
         }
-        renderMobileCard={
-          kind === "beneficiaries"
-            ? (b) => {
-                const isPaused = b.status === "paused";
-                return (
-                  <div className="rounded-xl border border-[#EAECF0] p-3.5 space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-[#101828]">{b.name}</p>
-                        <p className="truncate text-xs text-[#667085]">
-                          {b.bankName} · {b.maskedAccountNumber || b.accountNumber}
-                        </p>
-                      </div>
-                      <TableStatusPill
-                        status={isPaused ? "Paused" : "Active"}
-                        className="shrink-0"
-                      />
-                    </div>
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <Link
-                        to={`/admin/users/${b.userId}`}
-                        className="text-[#33A7F5] hover:underline truncate"
-                      >
-                        {b.ownerName || b.ownerEmail}
-                      </Link>
-                      <button
-                        type="button"
-                        disabled={togglingId === b.id}
-                        onClick={() => handleToggleBeneficiary(b)}
-                        className={`min-h-11 rounded-lg px-3 text-xs font-medium cursor-pointer disabled:opacity-50 ${
-                          isPaused
-                            ? "bg-[#ECFDF3] text-[#027A48] border border-[#ABEFC6]"
-                            : "bg-[#FFF1F3] text-[#C01048] border border-[#FECDD6]"
-                        }`}
-                      >
-                        {togglingId === b.id
-                          ? "Updating..."
-                          : isPaused
-                            ? "Resume"
-                            : "Pause"}
-                      </button>
-                    </div>
-                  </div>
-                );
-              }
-            : (w) => (
-                <div className="rounded-xl border border-[#EAECF0] p-3.5 space-y-1.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-[#101828]">{w.name}</p>
-                      <p className="truncate text-xs text-[#667085]">{w.category}</p>
-                    </div>
-                    <p className="shrink-0 text-sm font-semibold text-[#101828]">
-                      {formatNaira(w.balance, { decimals: 0 })}
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-between text-xs text-[#667085]">
-                    <Link to={`/admin/users/${w.userId}`} className="text-[#33A7F5] hover:underline">
-                      {w.ownerName || w.ownerEmail}
-                    </Link>
-                    <span>Target: {formatNaira(w.target, { decimals: 0 })}</span>
-                  </div>
-                </div>
-              )
-        }
-        footerSummary={`Showing ${items.length} of ${totalCount} ${kind}`}
-        pagination={{ page, totalPages, onPageChange: setPage }}
+        pagination={{
+          page,
+          pageSize,
+          total: totalCount,
+          totalPages,
+          onPageChange: setPage,
+          onPageSizeChange: setPageSize,
+        }}
       />
     </div>
   );

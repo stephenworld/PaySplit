@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router";
+import CurrencyInput from "../../../components/CurrencyInput";
 import DataTable, {
   TableCategoryPill,
   TableStatusPill,
@@ -17,6 +18,7 @@ import { WalletIcon } from "../../../components/dashboard/destinations/WalletVie
 import TransactionDetailsDrawer from "../../../components/dashboard/transactions/TransactionDetailsDrawer";
 import { paymentsService } from "../../../services/paymentsService";
 import { transactionsService } from "../../../services/transactionsService";
+import { formatMoneyInput, parseMoneyInput } from "../../../utils/currency";
 import {
   computeSplitSummary,
   formatNaira,
@@ -175,10 +177,7 @@ export default function DashboardHome() {
     });
   }, [recentActivities, activityTab, searchQuery]);
 
-  const visibleActivities = useMemo(
-    () => filteredActivities.slice(0, 5),
-    [filteredActivities],
-  );
+  const visibleActivities = filteredActivities;
   const allVisibleSelected =
     visibleActivities.length > 0 &&
     visibleActivities.every((item) => selectedActivityIds.includes(item.id));
@@ -253,7 +252,9 @@ export default function DashboardHome() {
 
   const openPaystackModal = () => {
     setPaystackAmount(
-      salaryIncome.monthlySalary > 0 ? String(salaryIncome.monthlySalary) : "",
+      salaryIncome.monthlySalary > 0
+        ? formatMoneyInput(salaryIncome.monthlySalary)
+        : "",
     );
     setPaystackError("");
     setPaystackModalOpen(true);
@@ -261,7 +262,7 @@ export default function DashboardHome() {
 
   const handlePaystackCheckoutSubmit = async (e) => {
     e.preventDefault();
-    const numeric = Number(paystackAmount);
+    const numeric = parseMoneyInput(paystackAmount);
     if (Number.isNaN(numeric) || numeric <= 0) {
       setPaystackError("Enter a deposit amount greater than zero.");
       return;
@@ -330,7 +331,7 @@ export default function DashboardHome() {
 
   const handleDepositSubmit = async (e) => {
     e.preventDefault();
-    const numeric = Number(depositAmount);
+    const numeric = parseMoneyInput(depositAmount);
     if (Number.isNaN(numeric) || numeric <= 0) {
       setDepositError("Enter a deposit amount greater than zero.");
       return;
@@ -999,7 +1000,8 @@ export default function DashboardHome() {
             activeTab={activityTab}
             onTabChange={setActivityTab}
             tabsAriaLabel="Activity filter"
-            tableMinWidth="min-w-[580px]"
+            tableMinWidth="min-w-[760px]"
+            cellPaddingX="px-4 sm:px-5"
             selectable
             selectedIds={selectedActivityIds}
             allSelected={allVisibleSelected}
@@ -1016,7 +1018,8 @@ export default function DashboardHome() {
               {
                 key: "destination",
                 header: "Destination / Rule",
-                cellClassName: "font-medium text-[#101828]",
+                headerClassName: "min-w-[220px]",
+                cellClassName: "min-w-[220px] font-medium text-[#101828]",
                 render: (item) => {
                   const isInflow =
                     item.direction === "inflow" ||
@@ -1058,7 +1061,8 @@ export default function DashboardHome() {
                 key: "amount",
                 header: "Amount",
                 align: "right",
-                cellClassName: "font-semibold tabular-nums whitespace-nowrap",
+                headerClassName: "min-w-[120px]",
+                cellClassName: "min-w-[120px] font-semibold tabular-nums whitespace-nowrap",
                 render: (item) => {
                   const isInflow =
                     item.direction === "inflow" ||
@@ -1073,45 +1077,7 @@ export default function DashboardHome() {
                 },
               },
             ]}
-            renderMobileCard={(item) => {
-              const isInflow =
-                item.direction === "inflow" ||
-                item.type === "inflow" ||
-                (Number(item.amount) > 0 && item.destinationType === "Salary Inflow");
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSelectedTxn(item)}
-                  className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border border-[#EAECF0] p-3.5 text-left transition hover:bg-[#F9FAFB]"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-[#101828]">
-                      {item.destination}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[#667085]">
-                      {item.category} &middot; {item.date}
-                    </p>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <p
-                      className={`text-sm font-semibold tabular-nums ${
-                        isInflow ? "text-[#12B76A]" : "text-[#33A7F5]"
-                      }`}
-                    >
-                      {isInflow ? "+" : "-"}
-                      {formatNaira(Math.abs(Number(item.amount) || 0), { decimals: 0 })}
-                    </p>
-                    <TableStatusPill status={item.status} className="mt-0.5" />
-                  </div>
-                </button>
-              );
-            }}
-            footerSummary={
-              filteredActivities.length > 0
-                ? `Showing ${visibleActivities.length} of ${filteredActivities.length} activity entries`
-                : null
-            }
+            showPageSizeSelector={false}
             footerAction={
               filteredActivities.length > 0 ? (
                 <Link
@@ -1401,18 +1367,15 @@ export default function DashboardHome() {
             >
               Deposit Amount (₦)
             </label>
-            <input
+            <CurrencyInput
               id="record-deposit-amount"
-              type="number"
-              min="1"
               disabled={depositBusy}
               value={depositAmount}
-              onChange={(e) => {
-                setDepositAmount(e.target.value);
+              onValueChange={(val) => {
+                setDepositAmount(val);
                 if (depositError) setDepositError("");
               }}
-              placeholder="e.g 850000"
-              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              placeholder="e.g 850,000"
             />
           </div>
 
@@ -1485,18 +1448,15 @@ export default function DashboardHome() {
             >
               Deposit Amount (₦)
             </label>
-            <input
+            <CurrencyInput
               id="paystack-deposit-amount"
-              type="number"
-              min="1"
               disabled={paystackBusy}
               value={paystackAmount}
-              onChange={(e) => {
-                setPaystackAmount(e.target.value);
+              onValueChange={(val) => {
+                setPaystackAmount(val);
                 if (paystackError) setPaystackError("");
               }}
-              placeholder="e.g 250000"
-              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              placeholder="e.g 250,000"
             />
           </div>
 
@@ -1523,7 +1483,7 @@ export default function DashboardHome() {
                 setPaystackModalOpen(false);
                 setDepositAmount(
                   salaryIncome.monthlySalary > 0
-                    ? String(salaryIncome.monthlySalary)
+                    ? formatMoneyInput(salaryIncome.monthlySalary)
                     : "",
                 );
                 setDepositError("");

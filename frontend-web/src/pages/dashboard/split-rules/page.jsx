@@ -10,6 +10,7 @@ import { AuthAlert, AuthSubmitButton } from "../../../components/auth/AuthFormFi
 import SplitAllocationSummary from "../../../components/dashboard/split-rules/SplitAllocationSummary";
 import SplitRuleDetailDrawer from "../../../components/dashboard/split-rules/SplitRuleDetailDrawer";
 import SplitRuleModal from "../../../components/dashboard/split-rules/SplitRuleModal";
+import { usePagination } from "../../../hooks/usePagination";
 import { splitRulesService } from "../../../services/splitRulesService";
 import {
   computeRuleMonthlyAmount,
@@ -55,11 +56,23 @@ export default function SplitRules() {
   const [runNowBusy, setRunNowBusy] = useState(false);
   const [runNowError, setRunNowError] = useState("");
   const [executions, setExecutions] = useState([]);
+  const [execMeta, setExecMeta] = useState({ total: 0, totalPages: 1 });
   const [loadingExecutions, setLoadingExecutions] = useState(true);
   const [execRefreshKey, setExecRefreshKey] = useState(0);
   const [selectedExecution, setSelectedExecution] = useState(null);
   const [selectedRuleDetail, setSelectedRuleDetail] = useState(null);
   const prevRealtimeRef = useRef(realtimeVersion);
+  const {
+    page: execPage,
+    pageSize: execPageSize,
+    totalPages: execTotalPages,
+    setPage: setExecPage,
+    setPageSize: setExecPageSize,
+  } = usePagination({
+    initialPageSize: 10,
+    totalItems: execMeta.total,
+    totalPages: execMeta.totalPages,
+  });
 
   useEffect(() => {
     let active = true;
@@ -70,10 +83,22 @@ export default function SplitRules() {
         setLoadingExecutions(true);
       }
       try {
-        const res = await splitRulesService.listExecutions(20);
-        if (active) setExecutions(res?.executions ?? []);
+        const res = await splitRulesService.listExecutions({
+          page: execPage,
+          limit: execPageSize,
+        });
+        if (active) {
+          setExecutions(res?.executions ?? []);
+          setExecMeta({
+            total: res?.total ?? (res?.executions ?? []).length,
+            totalPages: res?.totalPages ?? 1,
+          });
+        }
       } catch {
-        if (active && !isSilent) setExecutions([]);
+        if (active && !isSilent) {
+          setExecutions([]);
+          setExecMeta({ total: 0, totalPages: 1 });
+        }
       } finally {
         if (active) setLoadingExecutions(false);
       }
@@ -82,7 +107,7 @@ export default function SplitRules() {
     return () => {
       active = false;
     };
-  }, [execRefreshKey, realtimeVersion]);
+  }, [execPage, execPageSize, execRefreshKey, realtimeVersion]);
 
   const filteredRules = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -241,7 +266,8 @@ export default function SplitRules() {
         activeTab={statusFilter}
         onTabChange={setStatusFilter}
         tabsAriaLabel="Filter split rules by status"
-        tableMinWidth="min-w-[720px]"
+        tableMinWidth="min-w-[860px]"
+        cellPaddingX="px-4 sm:px-5"
         rows={filteredRules}
         rowClassName={(rule) =>
           rule.status === "paused" || rule.status === "draft" ? "opacity-75" : ""
@@ -331,7 +357,7 @@ export default function SplitRules() {
                           ? "Activate rule"
                           : "Pause rule"
                     }
-                    className="rounded-lg p-1.5 text-[#475467] transition hover:bg-gray-100 hover:text-[#101828] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    className="inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg text-[#475467] transition hover:bg-gray-100 hover:text-[#101828] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
                     {isPaused || isDraft ? (
                       <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
@@ -350,7 +376,7 @@ export default function SplitRules() {
                     onClick={() => openEditModal(rule)}
                     aria-label={`Edit ${rule.name}`}
                     title="Edit rule"
-                    className="rounded-lg p-1.5 text-[#475467] transition hover:bg-gray-100 hover:text-[#101828] cursor-pointer"
+                    className="inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg text-[#475467] transition hover:bg-gray-100 hover:text-[#101828] cursor-pointer"
                   >
                     <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
@@ -363,7 +389,7 @@ export default function SplitRules() {
                     onClick={() => handleDeleteRule(rule.id)}
                     aria-label={`Delete ${rule.name}`}
                     title="Delete rule"
-                    className="rounded-lg p-1.5 text-[#F04438] transition hover:bg-red-50 cursor-pointer"
+                    className="inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg text-[#F04438] transition hover:bg-red-50 cursor-pointer"
                   >
                     <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M3 6h18M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2m3 0v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6h14z" />
@@ -374,79 +400,6 @@ export default function SplitRules() {
             },
           },
         ]}
-        renderMobileCard={(rule) => {
-          const monthlyAmount = computeRuleMonthlyAmount(
-            rule,
-            salaryIncome.monthlySalary,
-          );
-          const isPaused = rule.status === "paused";
-          const isDraft = rule.status === "draft";
-          const toggleBlocked = !isKycApproved && rule.status !== "active";
-          return (
-            <div
-              key={rule.id}
-              className={`rounded-xl border border-[#EAECF0] p-4 ${
-                isPaused || isDraft ? "opacity-75" : ""
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedRuleDetail(rule)}
-                  className="text-left cursor-pointer"
-                >
-                  <p className="text-sm font-semibold text-[#101828] hover:text-[#33A7F5]">
-                    {rule.name}
-                  </p>
-                  <p className="mt-0.5 text-xs text-[#667085]">
-                    {rule.destination}
-                  </p>
-                </button>
-                <span className="text-sm font-semibold text-[#101828] tabular-nums">
-                  {formatNaira(monthlyAmount, { decimals: 0 })}
-                </span>
-              </div>
-              <div className="mt-3 flex flex-col gap-2.5 border-t border-[#F2F4F7] pt-3 text-xs text-[#667085]">
-                <div className="flex items-center justify-between">
-                  <span>
-                    Priority #{rule.priority} &middot;{" "}
-                    <strong className="text-[#101828]">
-                      {rule.method === "percentage"
-                        ? `${rule.value}%`
-                        : formatNaira(rule.value, { decimals: 0 })}
-                    </strong>
-                  </span>
-                  <TableStatusPill status={isDraft ? "Draft" : isPaused ? "Paused" : "Active"} />
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    disabled={toggleBlocked}
-                    onClick={() => handleToggleRule(rule.id)}
-                    className="min-h-11 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3 font-medium text-[#33A7F5] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                  >
-                    {isPaused || isDraft ? "Activate" : "Pause"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(rule)}
-                    className="min-h-11 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3 font-medium text-[#344054] cursor-pointer"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteRule(rule.id)}
-                    className="min-h-11 rounded-xl border border-red-200 bg-red-50 px-3 font-medium text-[#F04438] cursor-pointer"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            </div>
-          );
-        }}
-        footerSummary={`Showing ${filteredRules.length} of ${splitRules.length} split rules`}
       />
 
       {/* Split Execution History (FR-20) */}
@@ -471,12 +424,21 @@ export default function SplitRules() {
             </span>
           ) : null
         }
-        tableMinWidth="min-w-[740px]"
+        tableMinWidth="min-w-[820px]"
+        cellPaddingX="px-4 sm:px-5"
         loading={loadingExecutions}
         rows={executions}
         onRowClick={(ex) => setSelectedExecution(ex)}
         emptyTitle="No split executions yet"
         emptyDescription="Once salary arrives or you trigger Run Now, each rule breakdown appears here."
+        pagination={{
+          page: execPage,
+          pageSize: execPageSize,
+          total: execMeta.total,
+          totalPages: execTotalPages,
+          onPageChange: setExecPage,
+          onPageSizeChange: setExecPageSize,
+        }}
         columns={[
           {
             key: "payId",
@@ -540,40 +502,13 @@ export default function SplitRules() {
                   e.stopPropagation();
                   setSelectedExecution(ex);
                 }}
-                className="rounded-lg border border-[#EAECF0] px-2.5 py-1 text-[11px] font-medium text-[#344054] hover:border-[#33A7F5] hover:text-[#33A7F5] cursor-pointer"
+                className="min-h-11 md:min-h-8 whitespace-nowrap rounded-lg border border-[#EAECF0] px-3 py-1.5 text-[11px] font-medium text-[#344054] hover:border-[#33A7F5] hover:text-[#33A7F5] cursor-pointer"
               >
                 View Breakdown
               </button>
             ),
           },
         ]}
-        renderMobileCard={(ex) => (
-          <button
-            key={ex.id}
-            type="button"
-            onClick={() => setSelectedExecution(ex)}
-            className="w-full rounded-xl border border-[#EAECF0] p-3.5 text-left hover:bg-[#F9FAFB] cursor-pointer"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-xs font-semibold text-[#101828]">{ex.payId}</p>
-                <p className="text-[11px] text-[#667085]">
-                  {ex.executionType === "manual"
-                    ? "Manual Run Now"
-                    : ex.isTestPayin
-                      ? "Admin Test Pay-in"
-                      : "Automatic Split"}{" "}
-                  &middot; {ex.date}
-                </p>
-              </div>
-              <TableStatusPill status={ex.status} />
-            </div>
-            <div className="mt-2.5 flex items-center justify-between text-xs text-[#344054]">
-              <span>Used: {formatNaira(ex.submittedAmount, { decimals: 0 })}</span>
-              <span className="font-medium text-[#33A7F5]">View Breakdown &rsaquo;</span>
-            </div>
-          </button>
-        )}
       />
 
       {runNowOpen && (

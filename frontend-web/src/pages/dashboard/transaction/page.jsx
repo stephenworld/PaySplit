@@ -5,6 +5,7 @@ import DataTable, {
   TableStatusPill,
 } from "../../../components/DataTable";
 import TransactionDetailsDrawer from "../../../components/dashboard/transactions/TransactionDetailsDrawer";
+import { usePagination } from "../../../hooks/usePagination";
 import { transactionsService } from "../../../services/transactionsService";
 import { formatNaira } from "../dashboardData";
 
@@ -14,8 +15,6 @@ const TYPE_FILTERS = [
   { id: "wallet", label: "Wallet" },
   { id: "beneficiary", label: "Beneficiary" },
 ];
-
-const PAGE_SIZE = 10;
 
 function DirectionIcon({ txn }) {
   if (txn.direction === "inflow") {
@@ -69,13 +68,24 @@ export default function Transactions() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
 
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
+  const [serverTotalPages, setServerTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  const {
+    page: currentPage,
+    pageSize,
+    totalPages,
+    setPage: setCurrentPage,
+    setPageSize,
+  } = usePagination({
+    initialPageSize: 10,
+    totalItems: total,
+    totalPages: serverTotalPages,
+  });
 
   const [selectedTxn, setSelectedTxn] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
@@ -110,14 +120,14 @@ export default function Transactions() {
           dateFrom,
           dateTo,
           page: currentPage,
-          limit: PAGE_SIZE,
+          limit: pageSize,
         })
         .then((res) => {
           if (cancelled) return;
           setError("");
           setItems(res?.items ?? []);
           setTotal(res?.total ?? 0);
-          setTotalPages(res?.totalPages ?? 1);
+          setServerTotalPages(res?.totalPages ?? 1);
         })
         .catch((err) => {
           if (!cancelled && !isSilent) {
@@ -151,6 +161,7 @@ export default function Transactions() {
     dateFrom,
     dateTo,
     currentPage,
+    pageSize,
     realtimeVersion,
   ]);
 
@@ -406,7 +417,8 @@ export default function Transactions() {
             </div>
           </div>
         }
-        tableMinWidth="min-w-[760px]"
+        tableMinWidth="min-w-[820px]"
+        cellPaddingX="px-4 sm:px-5"
         loading={loading}
         rows={items}
         selectable
@@ -439,7 +451,8 @@ export default function Transactions() {
           {
             key: "destination",
             header: "Destination",
-            cellClassName: "text-[#101828]",
+            headerClassName: "min-w-[200px]",
+            cellClassName: "min-w-[200px] text-[#101828]",
             render: (txn) => (
               <div className="flex items-center gap-2.5">
                 <DirectionIcon txn={txn} />
@@ -466,46 +479,21 @@ export default function Transactions() {
             key: "amount",
             header: "Amount",
             align: "right",
-            cellClassName: "font-semibold tabular-nums whitespace-nowrap",
+            headerClassName: "min-w-[120px]",
+            cellClassName: "min-w-[120px] font-semibold tabular-nums whitespace-nowrap",
             render: (txn) => {
               const amountDisplay = getAmountPresentation(txn);
               return <span className={amountDisplay.className}>{amountDisplay.text}</span>;
             },
           },
         ]}
-        renderMobileCard={(txn) => {
-          const amountDisplay = getAmountPresentation(txn);
-          return (
-            <button
-              key={txn.id}
-              type="button"
-              onClick={() => setSelectedTxn(txn)}
-              className="w-full rounded-xl border border-[#EAECF0] p-3.5 text-left transition hover:bg-[#F9FAFB]"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <DirectionIcon txn={txn} />
-                  <div>
-                    <p className="text-sm font-medium text-[#101828]">{txn.destination}</p>
-                    <p className="text-[11px] text-[#667085]">{txn.reference}</p>
-                  </div>
-                </div>
-                <span className={`text-sm font-semibold tabular-nums ${amountDisplay.className}`}>
-                  {amountDisplay.text}
-                </span>
-              </div>
-              <div className="mt-2.5 flex items-center justify-between text-xs text-[#667085]">
-                <span>{txn.date}</span>
-                <TableStatusPill status={txn.status} />
-              </div>
-            </button>
-          );
-        }}
-        footerSummary={`Showing ${items.length} of ${total} activity entries`}
         pagination={{
           page: currentPage,
+          pageSize,
+          total,
           totalPages,
           onPageChange: setCurrentPage,
+          onPageSizeChange: setPageSize,
         }}
       />
 

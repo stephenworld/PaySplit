@@ -3,6 +3,7 @@ import { Link, useNavigate, useOutletContext, useSearchParams } from "react-rout
 import DataTable, { TableStatusPill } from "../../components/DataTable";
 import PaySalaryModal from "../../components/admin/PaySalaryModal";
 import SalaryPaidConfirmationModal from "../../components/admin/SalaryPaidConfirmationModal";
+import { usePagination } from "../../hooks/usePagination";
 import { adminService } from "../../services/adminService";
 import { formatNaira } from "../dashboard/dashboardData";
 
@@ -22,9 +23,20 @@ export default function AdminUsersPage() {
   const [statusFilter, setStatusFilter] = useState(
     searchParams.get("status") || "all",
   );
-  const [page, setPage] = useState(1);
 
   const [data, setData] = useState(null);
+  const {
+    page,
+    pageSize,
+    totalPages,
+    setPage,
+    setPageSize,
+    resetPage,
+  } = usePagination({
+    initialPageSize: 10,
+    totalItems: data?.total ?? 0,
+    totalPages: data?.totalPages ?? 1,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [payModalEmployee, setPayModalEmployee] = useState(null);
@@ -49,7 +61,7 @@ export default function AdminUsersPage() {
           search,
           status: statusFilter,
           page,
-          limit: 10,
+          limit: pageSize,
         });
         if (active) {
           setError("");
@@ -67,7 +79,7 @@ export default function AdminUsersPage() {
     return () => {
       active = false;
     };
-  }, [search, statusFilter, page, refreshKey, adminRefreshKey]);
+  }, [search, statusFilter, page, pageSize, refreshKey, adminRefreshKey]);
 
   const openPaySalaryModal = async (employee) => {
     if (!employee.eligibleForPayin || openingUserId !== null) return;
@@ -110,7 +122,6 @@ export default function AdminUsersPage() {
     pendingVerification: 0,
   };
   const items = data?.items ?? [];
-  const totalPages = data?.totalPages ?? 1;
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6 lg:px-10">
@@ -164,7 +175,7 @@ export default function AdminUsersPage() {
         searchValue={search}
         onSearchChange={(val) => {
           setSearch(val);
-          setPage(1);
+          resetPage();
         }}
         searchPlaceholder="Search"
         searchId="admin-users-search"
@@ -172,7 +183,7 @@ export default function AdminUsersPage() {
         activeTab={statusFilter}
         onTabChange={(id) => {
           setStatusFilter(id);
-          setPage(1);
+          resetPage();
         }}
         tabsAriaLabel="Filter employees by KYC status"
         loading={loading}
@@ -275,14 +286,14 @@ export default function AdminUsersPage() {
                     type="button"
                     disabled={openingUserId === emp.id}
                     onClick={() => openPaySalaryModal(emp)}
-                    className="shrink-0 whitespace-nowrap rounded-lg bg-[#33A7F5] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
+                    className="min-h-11 md:min-h-8 shrink-0 whitespace-nowrap rounded-lg bg-[#33A7F5] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
                   >
                     {openingUserId === emp.id ? "Loading..." : "Pay salary"}
                   </button>
                 ) : (
                   <span
                     title={emp.eligibilityReason}
-                    className="shrink-0 whitespace-nowrap rounded-lg bg-gray-100 px-2.5 py-1 text-[11px] font-medium text-[#667085]"
+                    className="inline-flex min-h-11 md:min-h-8 items-center shrink-0 whitespace-nowrap rounded-lg bg-gray-100 px-2.5 py-1 text-[11px] font-medium text-[#667085]"
                   >
                     Ineligible
                   </span>
@@ -291,7 +302,7 @@ export default function AdminUsersPage() {
                   type="button"
                   onClick={() => navigate(`/admin/users/${emp.id}`)}
                   aria-label={`Inspect ${emp.fullName}`}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#475467] hover:bg-gray-100 cursor-pointer"
+                  className="inline-flex h-11 w-11 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-lg text-[#475467] hover:bg-gray-100 cursor-pointer"
                 >
                   <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
@@ -302,59 +313,14 @@ export default function AdminUsersPage() {
             ),
           },
         ]}
-        renderMobileCard={(emp) => (
-          <div className="rounded-xl border border-[#EAECF0] p-4 space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-[#101828]">{emp.fullName}</p>
-                <p className="truncate text-xs text-[#667085]">{emp.email}</p>
-              </div>
-              <TableStatusPill
-                status={emp.kycVerified ? "Verified" : "Unverified"}
-                className="shrink-0"
-              />
-            </div>
-
-            <div className="flex items-center justify-between text-xs text-[#667085]">
-              <span>
-                Salary:{" "}
-                <strong className="text-[#101828]">
-                  {formatNaira(emp.salaryAmount, { decimals: 0 })}
-                </strong>
-              </span>
-              <span>
-                Paid:{" "}
-                <strong className="text-[#101828]">
-                  {formatNaira(emp.totalAmountPaid, { decimals: 0 })}
-                </strong>
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => navigate(`/admin/users/${emp.id}`)}
-                className="min-h-11 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] text-xs font-medium text-[#344054]"
-              >
-                Inspect User
-              </button>
-              <button
-                type="button"
-                disabled={!emp.eligibleForPayin || openingUserId === emp.id}
-                onClick={() => openPaySalaryModal(emp)}
-                className="min-h-11 rounded-xl bg-[#33A7F5] text-xs font-medium text-white disabled:bg-gray-200 disabled:text-gray-500"
-              >
-                {!emp.eligibleForPayin
-                  ? "Ineligible"
-                  : openingUserId === emp.id
-                    ? "Loading..."
-                    : "Pay salary"}
-              </button>
-            </div>
-          </div>
-        )}
-        footerSummary={`Showing ${items.length} of ${data?.total ?? 0} employees`}
-        pagination={{ page, totalPages, onPageChange: setPage }}
+        pagination={{
+          page,
+          pageSize,
+          total: data?.total ?? 0,
+          totalPages,
+          onPageChange: setPage,
+          onPageSizeChange: setPageSize,
+        }}
       />
 
       {payModalEmployee && (

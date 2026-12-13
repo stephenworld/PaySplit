@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
+import CurrencyInput from "../../components/CurrencyInput";
 import { useAuth } from "../../context/AuthContext";
 import { adminService } from "../../services/adminService";
+import { formatMoneyInput, parseMoneyInput } from "../../utils/currency";
 
 export default function AdminSettingsPage() {
   const { user, setUser, logout } = useAuth();
@@ -15,8 +17,8 @@ export default function AdminSettingsPage() {
   const [phone, setPhone] = useState(user?.phone || "");
 
   const [transferFee, setTransferFee] = useState("0");
-  const [minPayin, setMinPayin] = useState("1000");
-  const [maxPayin, setMaxPayin] = useState("50000000");
+  const [minPayin, setMinPayin] = useState("1,000");
+  const [maxPayin, setMaxPayin] = useState("50,000,000");
   const [requireKyc, setRequireKyc] = useState(true);
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -42,9 +44,9 @@ export default function AdminSettingsPage() {
           setPhone(res.admin.phone || "");
         }
         if (res?.platformSettings) {
-          setTransferFee(String(res.platformSettings.transferFeeNgn ?? 0));
-          setMinPayin(String(res.platformSettings.minSalaryPayinNgn ?? 1000));
-          setMaxPayin(String(res.platformSettings.maxSalaryPayinNgn ?? 50000000));
+          setTransferFee(formatMoneyInput(res.platformSettings.transferFeeNgn ?? 0));
+          setMinPayin(formatMoneyInput(res.platformSettings.minSalaryPayinNgn ?? 1000));
+          setMaxPayin(formatMoneyInput(res.platformSettings.maxSalaryPayinNgn ?? 50000000));
           setRequireKyc(Boolean(res.platformSettings.requireKycForSplits));
         }
       })
@@ -70,9 +72,9 @@ export default function AdminSettingsPage() {
         last_name: lastName.trim(),
         dial_code: dialCode.trim(),
         phone: phone.trim(),
-        transfer_fee_ngn: Number(transferFee) || 0,
-        min_salary_payin_ngn: Number(minPayin) || 1000,
-        max_salary_payin_ngn: Number(maxPayin) || 50000000,
+        transfer_fee_ngn: parseMoneyInput(transferFee),
+        min_salary_payin_ngn: parseMoneyInput(minPayin) || 1000,
+        max_salary_payin_ngn: parseMoneyInput(maxPayin) || 50000000,
         require_kyc_for_splits: requireKyc,
       });
       if (res?.admin) {
@@ -313,39 +315,30 @@ export default function AdminSettingsPage() {
                     <label htmlFor="platform-fee" className="mb-1.5 block text-xs text-[#475467]">
                       Transfer Fee (NGN)
                     </label>
-                    <input
+                    <CurrencyInput
                       id="platform-fee"
-                      type="number"
-                      min="0"
                       value={transferFee}
-                      onChange={(e) => setTransferFee(e.target.value)}
-                      className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none focus:border-[#33A7F5]"
+                      onValueChange={setTransferFee}
                     />
                   </div>
                   <div>
                     <label htmlFor="platform-min" className="mb-1.5 block text-xs text-[#475467]">
                       Min Salary Pay-in (NGN)
                     </label>
-                    <input
+                    <CurrencyInput
                       id="platform-min"
-                      type="number"
-                      min="1"
                       value={minPayin}
-                      onChange={(e) => setMinPayin(e.target.value)}
-                      className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none focus:border-[#33A7F5]"
+                      onValueChange={setMinPayin}
                     />
                   </div>
                   <div>
                     <label htmlFor="platform-max" className="mb-1.5 block text-xs text-[#475467]">
                       Max Salary Pay-in (NGN)
                     </label>
-                    <input
+                    <CurrencyInput
                       id="platform-max"
-                      type="number"
-                      min="1"
                       value={maxPayin}
-                      onChange={(e) => setMaxPayin(e.target.value)}
-                      className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] outline-none focus:border-[#33A7F5]"
+                      onValueChange={setMaxPayin}
                     />
                   </div>
                 </div>
