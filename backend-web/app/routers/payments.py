@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from .. import config
 from ..database import db_session
 from ..helpers import serialize_user, utc_iso
 from ..schemas import DvaProvisionRequest, PaystackInitializeRequest
 from ..security import get_current_user, require_financial_eligibility
+from ..services.activity_service import log_user_activity
 from ..services.paystack_service import (
     get_shared_account_info,
     initialize_checkout_transaction,
@@ -62,6 +63,7 @@ def provision_dedicated_virtual_account(
 @router.post("/initialize")
 def initialize_paystack_payment(
     payload: PaystackInitializeRequest,
+    request: Request = None,
     current_user: dict = Depends(get_current_user),
 ):
     with db_session() as conn:
@@ -70,6 +72,15 @@ def initialize_paystack_payment(
             user=current_user,
             amount=payload.amount,
             callback_url=payload.callback_url,
+        )
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="payments_splits",
+            action="payment.initialized",
+            description=f"Initialized Paystack deposit of ₦{float(payload.amount):,.2f} ({result['reference']})",
+            metadata={"reference": result["reference"], "amount": float(payload.amount)},
+            request=request,
         )
     return result
 

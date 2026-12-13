@@ -10,6 +10,7 @@ from app.schemas import SignupRequest
 from app.services.email_service import (
     EmailDeliveryError,
     dispatch_event_email,
+    render_event_email,
     send_otp_email,
     validate_email_config,
 )
@@ -129,9 +130,14 @@ class BrevoEmailServiceTestCase(unittest.TestCase):
         _, kwargs = mock_post.call_args
         self.assertEqual(kwargs["timeout"], (5, 10))
         self.assertEqual(kwargs["headers"]["api-key"], "xkeysib-test-key")
+        self.assertEqual(kwargs["json"]["sender"]["name"], "PaySplit")
         self.assertEqual(kwargs["json"]["sender"]["email"], "noreply@paysplit.app")
         self.assertEqual(kwargs["json"]["to"][0]["email"], "ada@example.com")
         self.assertIn("654321", kwargs["json"]["htmlContent"])
+        self.assertIn("max-width:560px", kwargs["json"]["htmlContent"])
+        self.assertIn("Account Verification", kwargs["json"]["htmlContent"])
+        self.assertIn("2026 PaySplit", kwargs["json"]["htmlContent"])
+        self.assertIn("654321", kwargs["json"]["textContent"])
         self.assertIn("https://paysplit-pi.vercel.app", kwargs["json"]["htmlContent"])
         self.assertNotIn("localhost", kwargs["json"]["htmlContent"])
 
@@ -271,3 +277,59 @@ class BrevoEmailServiceTestCase(unittest.TestCase):
             finally:
                 config.DATABASE_PATH = orig_db
                 database.DATABASE_PATH = orig_db_mod
+
+    def test_executive_email_templates_and_split_breakdown_rendering(self):
+        split_items = [
+            {
+                "destinationLabel": "Emergency Vault (wallet)",
+                "ruleName": "Emergency Fund",
+                "status": "Success",
+                "allocatedAmount": 125000.0,
+            },
+            {
+                "destinationLabel": "Rent Account <script>",
+                "ruleName": "Rent Split",
+                "status": "Completed",
+                "allocatedAmount": 175000.0,
+            },
+        ]
+        subject, html_body, text_body = render_event_email(
+            event_type="admin_salary_payout",
+            recipient_name="Chidi",
+            details={
+                "amount": 500000,
+                "sourceLabel": "Acme Payroll",
+                "payId": "PAY-20261213-ABCD",
+                "status": "Completed",
+                "remainingAmount": 200000,
+                "date": "Dec 13, 2026",
+                "splitItems": split_items,
+            },
+            frontend_url="https://paysplit-pi.vercel.app",
+        )
+        self.assertIn("PaySplit Salary Payout", subject)
+        self.assertIn("Salary Payout", html_body)
+        self.assertIn("PAY-20261213-ABCD", html_body)
+        self.assertIn("₦500,000.00", html_body)
+        self.assertIn("Emergency Vault (wallet)", html_body)
+        self.assertIn("&lt;script&gt;", html_body)
+        self.assertNotIn("<script>", html_body)
+        self.assertIn("View Payout Receipt", html_body)
+        self.assertIn("2026 PaySplit", html_body)
+        self.assertIn("Emergency Vault (wallet): ₦125,000.00 (Success)", text_body)
+        self.assertIn("https://paysplit-pi.vercel.app/dashboard/transactions", text_body)
+
+        _, support_html, support_text = render_event_email(
+            event_type="support_update",
+            recipient_name="Chidi",
+            details={
+                "ticketId": "SUP-00014",
+                "subject": "Split rule question",
+                "status": "resolved",
+                "adminResponse": "We verified your rule percentages.",
+            },
+            frontend_url="https://paysplit-pi.vercel.app",
+        )
+        self.assertIn("Support Update", support_html)
+        self.assertIn("SUP-00014", support_html)
+        self.assertIn("We verified your rule percentages.", support_text)

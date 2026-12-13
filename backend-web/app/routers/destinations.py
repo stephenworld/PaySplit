@@ -1,5 +1,5 @@
 from datetime import datetime
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 
 from ..database import db_session
 from ..helpers import (
@@ -17,6 +17,7 @@ from ..schemas import (
     WalletUpdateRequest,
 )
 from ..security import get_current_user, require_financial_eligibility
+from ..services.activity_service import log_user_activity
 from ..services.bank_service import list_supported_banks, resolve_bank_account_live
 from ..services.ledger_service import (
     get_idempotent_response,
@@ -37,6 +38,7 @@ def list_banks():
 
 @router.get("/banks/resolve")
 def resolve_bank_account_get(
+    request: Request,
     account_number: str = Query(..., pattern=r"^\d{10}$"),
     bank_code: str = Query(default="", max_length=24),
     bank_name: str = Query(default="", max_length=120),
@@ -48,18 +50,29 @@ def resolve_bank_account_get(
             detail="Provide bank_code or bank_name to verify the account.",
         )
     with db_session() as conn:
-        return resolve_bank_account_live(
+        resolved = resolve_bank_account_live(
             conn,
             bank_code=bank_code,
             bank_name=bank_name,
             account_number=account_number,
         )
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="rules_destinations",
+            action="bank.verified",
+            description=f"Verified bank account {resolved['accountName']} ({resolved['bankName']})",
+            metadata={"bankName": resolved["bankName"], "accountLast4": account_number[-4:]},
+            request=request,
+        )
+        return resolved
 
 
 @router.post("/banks/resolve")
 @router.post("/banks/verify")
 def resolve_bank_account(
     payload: BankResolveRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     if not (payload.bank_code or "").strip() and not (payload.bank_name or "").strip():
@@ -68,12 +81,22 @@ def resolve_bank_account(
             detail="Provide bank_code or bank_name to verify the account.",
         )
     with db_session() as conn:
-        return resolve_bank_account_live(
+        resolved = resolve_bank_account_live(
             conn,
             bank_code=payload.bank_code or "",
             bank_name=payload.bank_name or "",
             account_number=payload.account_number,
         )
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="rules_destinations",
+            action="bank.verified",
+            description=f"Verified bank account {resolved['accountName']} ({resolved['bankName']})",
+            metadata={"bankName": resolved["bankName"], "accountLast4": payload.account_number[-4:]},
+            request=request,
+        )
+        return resolved
 
 
 @router.get("/wallets")
@@ -89,6 +112,7 @@ def list_wallets(current_user: dict = Depends(get_current_user)):
 @router.post("/wallets", status_code=status.HTTP_201_CREATED)
 def create_wallet(
     payload: WalletCreateRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     now_iso = utc_iso()
@@ -115,6 +139,16 @@ def create_wallet(
             "SELECT * FROM wallets WHERE id = ?",
             (cursor.lastrowid,),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="rules_destinations",
+            action="destination.wallet_created",
+            description=f"Created wallet '{payload.name.strip()}' ({payload.category.strip()})",
+            metadata={"walletId": int(cursor.lastrowid), "category": payload.category.strip()},
+            request=request,
+            created_at=now_iso,
+        )
 
     publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "wallets"})
     return {"wallet": serialize_wallet(created)}
@@ -124,6 +158,7 @@ def create_wallet(
 def update_wallet(
     wallet_id: int,
     payload: WalletUpdateRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     now_iso = utc_iso()
@@ -173,6 +208,16 @@ def update_wallet(
             "SELECT * FROM wallets WHERE id = ?",
             (wallet_id,),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="rules_destinations",
+            action="destination.wallet_updated",
+            description=f"Updated wallet '{next_name}'",
+            metadata={"walletId": wallet_id},
+            request=request,
+            created_at=now_iso,
+        )
 
     publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "wallets"})
     return {"wallet": serialize_wallet(updated)}
@@ -181,6 +226,7 @@ def update_wallet(
 @router.delete("/wallets/{wallet_id}")
 def delete_wallet(
     wallet_id: int,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     with db_session() as conn:
@@ -208,6 +254,15 @@ def delete_wallet(
                 detail="Cannot delete a wallet while it has pending transactions.",
             )
         conn.execute("DELETE FROM wallets WHERE id = ?", (wallet_id,))
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="rules_destinations",
+            action="destination.wallet_deleted",
+            description=f"Deleted wallet #{wallet_id}",
+            metadata={"walletId": wallet_id},
+            request=request,
+        )
     publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "wallets"})
     return {"deleted": True}
 
@@ -370,6 +425,7 @@ def list_beneficiaries(current_user: dict = Depends(get_current_user)):
 @router.post("/beneficiaries", status_code=status.HTTP_201_CREATED)
 def create_beneficiary(
     payload: BeneficiaryCreateRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     now_iso = utc_iso()
@@ -417,6 +473,20 @@ def create_beneficiary(
             "SELECT * FROM beneficiaries WHERE id = ?",
             (cursor.lastrowid,),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="rules_destinations",
+            action="destination.beneficiary_created",
+            description=f"Added beneficiary {resolved_name} ({verified_bank_name})",
+            metadata={
+                "beneficiaryId": int(cursor.lastrowid),
+                "bankName": verified_bank_name,
+                "accountLast4": account_number[-4:],
+            },
+            request=request,
+            created_at=now_iso,
+        )
 
     publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "beneficiaries"})
     return {"beneficiary": serialize_beneficiary(created)}
@@ -426,6 +496,7 @@ def create_beneficiary(
 def update_beneficiary(
     beneficiary_id: int,
     payload: BeneficiaryUpdateRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     now_iso = utc_iso()
@@ -503,6 +574,16 @@ def update_beneficiary(
             "SELECT * FROM beneficiaries WHERE id = ?",
             (beneficiary_id,),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="rules_destinations",
+            action="destination.beneficiary_updated",
+            description=f"Updated beneficiary {next_name} ({next_bank})",
+            metadata={"beneficiaryId": beneficiary_id},
+            request=request,
+            created_at=now_iso,
+        )
 
     publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "beneficiaries"})
     return {"beneficiary": serialize_beneficiary(updated)}
@@ -511,6 +592,7 @@ def update_beneficiary(
 @router.patch("/beneficiaries/{beneficiary_id}/toggle")
 def toggle_beneficiary_status(
     beneficiary_id: int,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     now_iso = utc_iso()
@@ -533,6 +615,16 @@ def toggle_beneficiary_status(
             "SELECT * FROM beneficiaries WHERE id = ?",
             (beneficiary_id,),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="rules_destinations",
+            action="destination.beneficiary_toggled",
+            description=f"Set beneficiary '{existing['name']}' status to {next_status}",
+            metadata={"beneficiaryId": beneficiary_id, "status": next_status},
+            request=request,
+            created_at=now_iso,
+        )
     publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "beneficiaries"})
     return {"beneficiary": serialize_beneficiary(updated)}
 
@@ -540,6 +632,7 @@ def toggle_beneficiary_status(
 @router.delete("/beneficiaries/{beneficiary_id}")
 def delete_beneficiary(
     beneficiary_id: int,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     with db_session() as conn:
@@ -552,5 +645,14 @@ def delete_beneficiary(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Beneficiary not found.",
             )
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="rules_destinations",
+            action="destination.beneficiary_deleted",
+            description=f"Deleted beneficiary #{beneficiary_id}",
+            metadata={"beneficiaryId": beneficiary_id},
+            request=request,
+        )
     publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "beneficiaries"})
     return {"deleted": True}

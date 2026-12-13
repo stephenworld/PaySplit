@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 from typing import Literal
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 
 from ..database import db_session
 from ..helpers import (
@@ -20,6 +20,7 @@ from ..helpers import (
 )
 from ..schemas import PartitionSetupRequest, SalaryDepositRequest
 from ..security import get_current_user, require_financial_eligibility
+from ..services.activity_service import log_user_activity
 from ..services.bank_service import resolve_bank_account_live
 from ..services.ledger_service import get_idempotent_response, save_idempotent_response
 from ..services.notifications_service import serialize_notification
@@ -387,6 +388,7 @@ def get_dashboard_summary(
 @router.post("/partitions/setup")
 def complete_partition_setup(
     payload: PartitionSetupRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     if parse_payday_day(payload.expected_payday) is None:
@@ -470,6 +472,20 @@ def complete_partition_setup(
                 now_iso,
                 user_id,
             ),
+        )
+        log_user_activity(
+            conn,
+            user_id=int(user_id),
+            category="rules_destinations",
+            action="partitions.configured",
+            description=f"Configured salary partition profile ({payload.employer.strip()})",
+            metadata={
+                "employer": payload.employer.strip(),
+                "monthlySalary": payload.monthly_salary,
+                "paymentMethod": payload.payment_method_type,
+            },
+            request=request,
+            created_at=now_iso,
         )
 
     publish_user_event(user_id, "data.changed", data={"resource": "partitions"})

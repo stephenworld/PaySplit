@@ -8,6 +8,9 @@ DEFAULT_TITLES_BY_EVENT = {
     "split.executed": "Split Executed",
     "salary.paid": "Salary Paid",
     "kyc.updated": "KYC Verification",
+    "user.registered": "New User Signup",
+    "support.created": "New Support Request",
+    "support.updated": "Support Ticket Update",
     "account.alert": "Account Alert",
     "system": "System Update",
 }

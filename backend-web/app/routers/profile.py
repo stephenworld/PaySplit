@@ -1,5 +1,5 @@
 import base64
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 
 from .. import config
 from ..database import db_session
@@ -20,7 +20,9 @@ from ..schemas import (
     SupportRequest,
 )
 from ..security import get_current_user, hash_password, verify_password
+from ..services.activity_service import log_user_activity
 from ..services.realtime_service import publish_user_event
+from ..services.support_service import create_support_ticket
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 
@@ -81,6 +83,7 @@ def get_profile(current_user: dict = Depends(get_current_user)):
 @router.patch("")
 def update_profile(
     payload: ProfileUpdateRequest,
+    request: Request = None,
     current_user: dict = Depends(get_current_user),
 ):
     if payload.phone.strip():
@@ -147,6 +150,20 @@ def update_profile(
             "SELECT * FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=user_id,
+            category="auth_kyc",
+            action="profile.updated",
+            description="Updated profile and salary settings",
+            metadata={
+                "employer": payload.employer.strip(),
+                "currency": payload.currency.strip().upper(),
+                "monthlySalary": payload.monthly_salary,
+            },
+            request=request,
+            created_at=now_iso,
+        )
 
     publish_user_event(user_id, "data.changed", data={"resource": "profile"})
     return {
@@ -162,6 +179,7 @@ def update_profile(
 
 @router.post("/avatar")
 async def upload_avatar(
+    request: Request = None,
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
 ):
@@ -190,6 +208,14 @@ async def upload_avatar(
             "SELECT * FROM users WHERE id = ?",
             (current_user["id"],),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="auth_kyc",
+            action="profile.avatar_updated",
+            description="Updated profile photo",
+            request=request,
+        )
 
     publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "profile"})
     return {"user": serialize_user(updated)}
@@ -220,6 +246,7 @@ def update_notification_preferences(
 @router.post("/change-password")
 def change_password(
     payload: ChangePasswordRequest,
+    request: Request = None,
     current_user: dict = Depends(get_current_user),
 ):
     if current_user.get("has_password"):
@@ -237,6 +264,14 @@ def change_password(
             "UPDATE users SET password_hash = ?, has_password = 1, password_updated_at = ? WHERE id = ?",
             (hash_password(payload.new_password), updated_date, current_user["id"]),
         )
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="auth_kyc",
+            action="profile.password_changed",
+            description="Changed account password",
+            request=request,
+        )
 
     return {"passwordLastUpdated": updated_date, "hasPassword": True}
 
@@ -244,28 +279,18 @@ def change_password(
 @router.post("/support", status_code=status.HTTP_201_CREATED)
 def submit_support_request(
     payload: SupportRequest,
+    request: Request = None,
     current_user: dict = Depends(get_current_user),
 ):
-    now_iso = utc_iso()
     with db_session() as conn:
-        cursor = conn.execute(
-            """
-            INSERT INTO support_requests (user_id, subject, message, status, created_at)
-            VALUES (?, ?, ?, 'open', ?)
-            """,
-            (
-                current_user["id"],
-                payload.subject.strip(),
-                payload.message.strip(),
-                now_iso,
-            ),
+        return create_support_ticket(
+            conn,
+            user=current_user,
+            subject=payload.subject,
+            category=payload.category,
+            message=payload.message,
+            request=request,
         )
-        ticket_id = f"SUP-{cursor.lastrowid:05d}"
-
-    return {
-        "ticketId": ticket_id,
-        "message": f"Support ticket {ticket_id} logged. Our team will respond to {current_user['email']}.",
-    }
 
 
 @router.post("/close-account")

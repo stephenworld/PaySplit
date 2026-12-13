@@ -8,6 +8,7 @@ from ..helpers import (
     get_platform_limits,
     utc_now,
 )
+from .activity_service import log_user_activity
 from .email_service import dispatch_event_email
 from .ledger_service import record_balanced_journal
 from .paystack_service import initiate_beneficiary_transfer
@@ -609,6 +610,7 @@ def _dispatch_execution_emails(
 
     user_id = execution["userId"]
     pay_id = execution["payId"]
+    split_items = execution.get("items") or []
     if include_salary_received:
         dispatch_event_email(
             conn,
@@ -619,6 +621,9 @@ def _dispatch_execution_emails(
                 "amount": execution["submittedAmount"],
                 "sourceLabel": execution["sourceLabel"],
                 "payId": pay_id,
+                "status": execution["status"],
+                "remainingAmount": execution["remainingAmount"],
+                "splitItems": split_items,
             },
             preference_key="email-salary-received",
         )
@@ -662,6 +667,7 @@ def _dispatch_execution_emails(
             "beneficiariesTotal": execution["allocatedBeneficiariesTotal"],
             "remainingAmount": execution["remainingAmount"],
             "status": execution["status"],
+            "splitItems": split_items,
         },
         preference_key="email-monthly-statement",
     )
@@ -803,6 +809,22 @@ def execute_salary_split(
         conn,
         serialized,
         include_salary_received=not is_test_payin,
+    )
+    log_user_activity(
+        conn,
+        user_id=user_id,
+        category="payments_splits",
+        action="split.executed",
+        description=f"Executed salary split {pay_id} for ₦{deposit_amount:,.2f} ({serialized['status']})",
+        metadata={
+            "executionId": execution_id,
+            "payId": pay_id,
+            "amount": deposit_amount,
+            "status": serialized["status"],
+            "isTestPayin": is_test_payin,
+        },
+        created_at=now_iso,
+        publish_realtime=False,
     )
     return serialized
 

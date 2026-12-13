@@ -474,8 +474,25 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
                 subject TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'general',
                 message TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'open',
+                admin_response TEXT NOT NULL DEFAULT '',
+                resolved_by INTEGER,
+                resolved_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS user_activities (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                category TEXT NOT NULL,
+                action TEXT NOT NULL,
+                description TEXT NOT NULL,
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                ip_address TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
             );
@@ -562,6 +579,20 @@ def init_db() -> None:
         )
         conn.execute(
             "UPDATE notifications SET action_path = '/dashboard/transactions' WHERE action_path = '/dashboard/transaction'"
+        )
+        _ensure_column(conn, "support_requests", "category", "TEXT NOT NULL DEFAULT 'general'")
+        _ensure_column(conn, "support_requests", "admin_response", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "support_requests", "resolved_by", "INTEGER")
+        _ensure_column(conn, "support_requests", "resolved_at", "TEXT")
+        _ensure_column(conn, "support_requests", "updated_at", "TEXT NOT NULL DEFAULT ''")
+        conn.execute(
+            "UPDATE support_requests SET updated_at = created_at WHERE updated_at = ''"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_support_requests_status_id ON support_requests (status, id DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_user_activities_user_id ON user_activities (user_id, id DESC)"
         )
 
         # Deduplicate any pre-existing multi-rule rows before enforcing one rule per destination

@@ -471,3 +471,20 @@ def compute_next_expected_date(expected_payday: str, now: datetime | None = None
             day=min(day, last_day_next_month),
         )
     return candidate.strftime("%b %d, %Y")
+
+
+def build_pagination_meta(total: int, page: int, limit: int) -> tuple[dict, int]:
+    """Compute clamped 1-indexed pagination metadata and SQL OFFSET."""
+    safe_total = max(0, int(total))
+    safe_limit = max(1, int(limit))
+    total_pages = max(1, math.ceil(safe_total / safe_limit))
+    safe_page = min(max(1, int(page)), total_pages)
+    offset = (safe_page - 1) * safe_limit
+    meta = {
+        "total": safe_total,
+        "page": safe_page,
+        "limit": safe_limit,
+        "totalPages": total_pages,
+        "total_pages": total_pages,
+    }
+    return meta, offset

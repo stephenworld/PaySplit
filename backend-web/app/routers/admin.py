@@ -1,11 +1,11 @@
 import base64
 import json
-import math
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
 from .. import config
 from ..database import db_session
 from ..helpers import (
+    build_pagination_meta,
     format_display_timestamp,
     format_short_date,
     mask_account_number,
@@ -24,6 +24,7 @@ from ..schemas import (
     AdminPaySalaryRequest,
     AdminSettingsUpdateRequest,
     AdminStatusUpdateRequest,
+    AdminSupportUpdateRequest,
     ChangePasswordRequest,
     LoginRequest,
 )
@@ -33,6 +34,7 @@ from ..security import (
     require_admin,
     verify_password,
 )
+from ..services.activity_service import list_user_activities, log_user_activity
 from ..services.email_service import dispatch_event_email
 from ..services.ledger_service import (
     get_idempotent_response,
@@ -57,6 +59,11 @@ from ..services.split_service import (
     recalculate_execution_status,
     serialize_execution,
     serialize_execution_item,
+)
+from ..services.support_service import (
+    get_admin_support_ticket,
+    list_admin_support_tickets,
+    update_admin_support_ticket,
 )
 from .auth import _set_auth_cookie
 
@@ -245,6 +252,11 @@ def get_admin_overview(admin_user: dict = Depends(require_admin)):
                 """
             ).fetchone()["cnt"]
         )
+        open_support_count = int(
+            conn.execute(
+                "SELECT COUNT(*) AS cnt FROM support_requests WHERE LOWER(status) IN ('open', 'in_progress')"
+            ).fetchone()["cnt"]
+        )
 
         recent_user_rows = conn.execute(
             "SELECT * FROM users WHERE role = 'user' ORDER BY id DESC LIMIT 7"
@@ -299,6 +311,7 @@ def get_admin_overview(admin_user: dict = Depends(require_admin)):
             "paidEmployeesCount": int(paid_stats["employee_count"] or 0),
             "activeSplitRules": active_rules_count,
             "flaggedItems": flagged_count,
+            "openSupportTickets": open_support_count,
         },
         "recentUsers": recent_users,
         "recentSalaryPayments": recent_payments,
@@ -360,8 +373,7 @@ def list_admin_users(
         total_filtered = int(
             conn.execute(f"SELECT COUNT(*) AS cnt FROM users u WHERE {where_sql}", params).fetchone()["cnt"]
         )
-        total_pages = max(1, math.ceil(total_filtered / limit))
-        offset = (page - 1) * limit
+        meta, offset = build_pagination_meta(total_filtered, page, limit)
 
         rows = conn.execute(
             f"""
@@ -408,10 +420,7 @@ def list_admin_users(
             "pendingVerification": pending_users,
         },
         "items": employees,
-        "total": total_filtered,
-        "page": page,
-        "limit": limit,
-        "totalPages": total_pages,
+        **meta,
     }
 
 
@@ -768,6 +777,34 @@ def update_admin_user_status(
                     ),
                 },
             )
+            if payload.kyc_status is not None:
+                log_user_activity(
+                    conn,
+                    user_id=user_id,
+                    category="auth_kyc",
+                    action="kyc.status_changed",
+                    description=f"KYC verification status updated to {payload.kyc_status}",
+                    metadata={
+                        "kycStatus": payload.kyc_status,
+                        "updatedByAdmin": admin_user["email"],
+                    },
+                    created_at=now_iso,
+                    publish_realtime=False,
+                )
+            if payload.account_status is not None:
+                log_user_activity(
+                    conn,
+                    user_id=user_id,
+                    category="auth_kyc",
+                    action="account.status_changed",
+                    description=f"Account status updated to {payload.account_status}",
+                    metadata={
+                        "accountStatus": payload.account_status,
+                        "updatedByAdmin": admin_user["email"],
+                    },
+                    created_at=now_iso,
+                    publish_realtime=False,
+                )
 
         if payload.kyc_status == "approved" and config.is_dedicated_dva_enabled():
             provision_user_dva(conn, user_id=user_id, raise_on_error=False)
@@ -866,7 +903,36 @@ def initiate_admin_salary_payin(
                 "status": execution["status"],
             },
         )
+        log_user_activity(
+            conn,
+            user_id=user_id,
+            category="payments_splits",
+            action="salary.admin_paid",
+            description=f"Admin initiated ₦{execution['submittedAmount']:,.2f} salary payout ({execution['payId']})",
+            metadata={
+                "payId": execution["payId"],
+                "amount": execution["submittedAmount"],
+                "adminEmail": admin_user["email"],
+            },
+            publish_realtime=False,
+        )
         result_payload = {"execution": execution}
+        dispatch_event_email(
+            conn,
+            user_id=user_id,
+            event_type="admin_salary_payout",
+            event_key=f"admin_salary_payout:{execution['payId']}",
+            details={
+                "amount": execution["submittedAmount"],
+                "sourceLabel": source_label,
+                "payId": execution["payId"],
+                "status": execution["status"],
+                "remainingAmount": execution["remainingAmount"],
+                "date": execution.get("date", ""),
+                "splitItems": execution.get("items") or [],
+            },
+            preference_key="email-salary-received",
+        )
         save_idempotent_response(
             conn,
             user_id=user_id,
@@ -933,7 +999,9 @@ def list_admin_transactions(
     date_from: str | None = None,
     date_to: str | None = None,
     page: int = Query(default=1, ge=1),
-    limit: int = Query(default=15, ge=1, le=100),
+    limit: int = Query(default=10, ge=1, le=100),
+    exec_page: int = Query(default=1, ge=1),
+    exec_limit: int = Query(default=10, ge=1, le=100),
     admin_user: dict = Depends(require_admin),
 ):
     where_sql, params = _build_admin_txn_filters(
@@ -951,8 +1019,7 @@ def list_admin_transactions(
                 params,
             ).fetchone()["cnt"]
         )
-        total_pages = max(1, math.ceil(total / limit))
-        offset = (page - 1) * limit
+        meta, offset = build_pagination_meta(total, page, limit)
 
         rows = conn.execute(
             f"""
@@ -966,14 +1033,19 @@ def list_admin_transactions(
             [*params, limit, offset],
         ).fetchall()
 
+        exec_total = int(
+            conn.execute("SELECT COUNT(*) AS cnt FROM split_executions").fetchone()["cnt"]
+        )
+        exec_meta, exec_offset = build_pagination_meta(exec_total, exec_page, exec_limit)
         exec_rows = conn.execute(
             """
             SELECT se.*, u.first_name, u.last_name, u.email, u.avatar_url
             FROM split_executions se
             JOIN users u ON u.id = se.user_id
             ORDER BY se.id DESC
-            LIMIT 25
-            """
+            LIMIT ? OFFSET ?
+            """,
+            (exec_limit, exec_offset),
         ).fetchall()
 
     items = []
@@ -986,10 +1058,8 @@ def list_admin_transactions(
     return {
         "items": items,
         "executions": [serialize_execution(r, user_row=r) for r in exec_rows],
-        "total": total,
-        "page": page,
-        "limit": limit,
-        "totalPages": total_pages,
+        "executionsMeta": exec_meta,
+        **meta,
     }
 
 
@@ -1414,7 +1484,7 @@ def list_admin_destinations(
     kind: str = Query(default="beneficiaries"),
     search: str | None = None,
     page: int = Query(default=1, ge=1),
-    limit: int = Query(default=15, ge=1, le=100),
+    limit: int = Query(default=10, ge=1, le=100),
     admin_user: dict = Depends(require_admin),
 ):
     with db_session() as conn:
@@ -1432,6 +1502,7 @@ def list_admin_destinations(
                     params,
                 ).fetchone()["cnt"]
             )
+            meta, offset = build_pagination_meta(total, page, limit)
             rows = conn.execute(
                 f"""
                 SELECT w.*, u.first_name, u.last_name, u.email
@@ -1441,7 +1512,7 @@ def list_admin_destinations(
                 ORDER BY w.id DESC
                 LIMIT ? OFFSET ?
                 """,
-                [*params, limit, (page - 1) * limit],
+                [*params, limit, offset],
             ).fetchall()
             items = [
                 {
@@ -1465,6 +1536,7 @@ def list_admin_destinations(
                     params,
                 ).fetchone()["cnt"]
             )
+            meta, offset = build_pagination_meta(total, page, limit)
             rows = conn.execute(
                 f"""
                 SELECT b.*, u.first_name, u.last_name, u.email
@@ -1474,7 +1546,7 @@ def list_admin_destinations(
                 ORDER BY b.id DESC
                 LIMIT ? OFFSET ?
                 """,
-                [*params, limit, (page - 1) * limit],
+                [*params, limit, offset],
             ).fetchall()
             items = [
                 {
@@ -1488,10 +1560,7 @@ def list_admin_destinations(
 
     return {
         "items": items,
-        "total": total,
-        "page": page,
-        "limit": limit,
-        "totalPages": max(1, math.ceil(total / limit)),
+        **meta,
     }
 
 
@@ -1536,14 +1605,15 @@ def update_admin_beneficiary_status(
 @router.get("/audit-logs")
 def list_admin_audit_logs(
     page: int = Query(default=1, ge=1),
-    limit: int = Query(default=20, ge=1, le=100),
+    limit: int = Query(default=10, ge=1, le=100),
     admin_user: dict = Depends(require_admin),
 ):
     with db_session() as conn:
         total = int(conn.execute("SELECT COUNT(*) AS cnt FROM admin_audit_logs").fetchone()["cnt"])
+        meta, offset = build_pagination_meta(total, page, limit)
         rows = conn.execute(
             "SELECT * FROM admin_audit_logs ORDER BY id DESC LIMIT ? OFFSET ?",
-            (limit, (page - 1) * limit),
+            (limit, offset),
         ).fetchall()
 
     return {
@@ -1561,10 +1631,7 @@ def list_admin_audit_logs(
             }
             for r in rows
         ],
-        "total": total,
-        "page": page,
-        "limit": limit,
-        "totalPages": max(1, math.ceil(total / limit)),
+        **meta,
     }
 
 
@@ -1700,3 +1767,106 @@ def update_admin_password(
         )
 
     return {"passwordLastUpdated": updated_date, "hasPassword": True}
+
+
+@router.get("/users/{user_id}/activities")
+def get_admin_user_activities(
+    user_id: int,
+    category: str = Query(default="all"),
+    search: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=10, ge=1, le=100),
+    admin_user: dict = Depends(require_admin),
+):
+    with db_session() as conn:
+        exists = conn.execute(
+            "SELECT id FROM users WHERE id = ? AND role = 'user'",
+            (user_id,),
+        ).fetchone()
+        if not exists:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found.",
+            )
+        return list_user_activities(
+            conn,
+            user_id=user_id,
+            category=category,
+            search=search,
+            page=page,
+            limit=limit,
+        )
+
+
+@router.get("/support")
+def list_admin_support_requests(
+    status_filter: str = Query(default="all", alias="status"),
+    search: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=10, ge=1, le=100),
+    admin_user: dict = Depends(require_admin),
+):
+    with db_session() as conn:
+        return list_admin_support_tickets(
+            conn,
+            status_filter=status_filter,
+            search=search,
+            page=page,
+            limit=limit,
+        )
+
+
+@router.get("/support/{ticket_id}")
+def get_admin_support_detail(
+    ticket_id: int,
+    admin_user: dict = Depends(require_admin),
+):
+    with db_session() as conn:
+        ticket = get_admin_support_ticket(conn, ticket_id=ticket_id)
+    if not ticket:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Support ticket not found.",
+        )
+    return {"ticket": ticket}
+
+
+@router.patch("/support/{ticket_id}")
+def update_admin_support_request(
+    ticket_id: int,
+    payload: AdminSupportUpdateRequest,
+    admin_user: dict = Depends(require_admin),
+):
+    if payload.status is None and payload.admin_response is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Provide a status or admin response to update this ticket.",
+        )
+
+    with db_session() as conn:
+        updated = update_admin_support_ticket(
+            conn,
+            ticket_id=ticket_id,
+            admin_user=admin_user,
+            status_value=payload.status,
+            admin_response=payload.admin_response,
+        )
+        if not updated:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Support ticket not found.",
+            )
+        _record_audit_log(
+            conn,
+            admin_user=admin_user,
+            action="SUPPORT_TICKET_UPDATED",
+            target_type="support_ticket",
+            target_id=updated["ticketId"],
+            summary=f"Updated support ticket {updated['ticketId']} to {updated['statusLabel']}.",
+            details={
+                "ticketRowId": ticket_id,
+                "status": updated["status"],
+                "hasResponse": bool(updated["adminResponse"]),
+            },
+        )
+    return {"ticket": updated}

@@ -1,11 +1,11 @@
 import csv
 import io
-import math
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from ..database import db_session
-from ..helpers import serialize_transaction, utc_now
+from ..helpers import build_pagination_meta, serialize_transaction, utc_now
 from ..security import get_current_user
+from ..services.activity_service import log_user_activity
 from ..services.pdf_service import (
     build_receipt_pdf,
     build_statement_pdf,
@@ -90,8 +90,7 @@ def list_transactions(
             params,
         ).fetchone()
         total = int(total_row["cnt"])
-        total_pages = max(1, math.ceil(total / limit))
-        offset = (page - 1) * limit
+        meta, offset = build_pagination_meta(total, page, limit)
 
         rows = conn.execute(
             f"SELECT * FROM transactions WHERE {where_sql} ORDER BY id DESC LIMIT ? OFFSET ?",
@@ -100,10 +99,7 @@ def list_transactions(
 
     return {
         "items": [serialize_transaction(row) for row in rows],
-        "total": total,
-        "page": page,
-        "limit": limit,
-        "totalPages": total_pages,
+        **meta,
     }
 
 
@@ -172,6 +168,7 @@ def export_transactions_csv(
 
 @router.get("/export/pdf")
 def export_transactions_pdf(
+    request: Request,
     search: str | None = None,
     type: str | None = Query(default="all"),
     status_filter: str | None = Query(default="all", alias="status"),
@@ -202,6 +199,15 @@ def export_transactions_pdf(
             "SELECT currency FROM salary_profiles WHERE user_id = ?",
             (current_user["id"],),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="payments_splits",
+            action="export.statement_pdf",
+            description=f"Exported PDF transaction statement ({len(rows)} rows)",
+            metadata={"rowCount": len(rows), "dateFrom": date_from or "", "dateTo": date_to or ""},
+            request=request,
+        )
 
     period_label = (
         f"{date_from or 'Start'} to {date_to or 'Present'}"
@@ -227,6 +233,7 @@ def export_transactions_pdf(
 @router.get("/{transaction_id}/receipt")
 def download_transaction_receipt(
     transaction_id: int,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     with db_session() as conn:
@@ -245,6 +252,15 @@ def download_transaction_receipt(
                 detail="Receipts are only available for completed (Success) transactions.",
             )
         rule_name, execution, execution_items = load_receipt_split_context(conn, row)
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="payments_splits",
+            action="export.receipt_pdf",
+            description=f"Downloaded PDF receipt for {row['reference']}",
+            metadata={"transactionId": transaction_id, "reference": row["reference"]},
+            request=request,
+        )
 
     serialized = serialize_transaction(row)
     pdf_bytes = build_receipt_pdf(

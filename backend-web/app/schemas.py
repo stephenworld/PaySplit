@@ -213,7 +213,13 @@ class ChangePasswordRequest(BaseModel):
 
 class SupportRequest(BaseModel):
     subject: str = Field(min_length=3, max_length=140)
+    category: Literal["general", "onboarding", "splits", "transfers", "account", "other"] = "general"
     message: str = Field(min_length=10, max_length=2000)
+
+
+class AdminSupportUpdateRequest(BaseModel):
+    status: Literal["open", "in_progress", "resolved", "closed"] | None = None
+    admin_response: str | None = Field(default=None, max_length=2000)
 
 
 class CloseAccountRequest(BaseModel):

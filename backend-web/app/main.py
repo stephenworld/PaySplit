@@ -30,6 +30,7 @@ from .routers import (
     payments,
     profile,
     split_rules,
+    support,
     transactions,
     webhooks,
 )
@@ -155,6 +156,7 @@ app.include_router(destinations.router, prefix="/api")
 app.include_router(split_rules.router, prefix="/api")
 app.include_router(transactions.router, prefix="/api")
 app.include_router(profile.router, prefix="/api")
+app.include_router(support.router, prefix="/api")
 app.include_router(payments.router, prefix="/api")
 app.include_router(notifications.router, prefix="/api")
 app.include_router(events.router, prefix="/api")

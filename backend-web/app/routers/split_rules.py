@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 
 from ..database import db_session
 from ..helpers import (
     RULE_COLORS,
+    build_pagination_meta,
     compute_rule_amount,
     serialize_split_rule,
     utc_iso,
@@ -13,6 +14,7 @@ from ..security import (
     is_user_financially_eligible,
     require_financial_eligibility,
 )
+from ..services.activity_service import log_user_activity
 from ..services.ledger_service import get_idempotent_response, save_idempotent_response
 from ..services.realtime_service import publish_user_event
 from ..services.split_service import (
@@ -169,19 +171,27 @@ def list_split_rules(current_user: dict = Depends(get_current_user)):
 
 @router.get("/executions")
 def list_split_executions(
-    limit: int = Query(default=20, ge=1, le=50),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=10, ge=1, le=100),
     current_user: dict = Depends(get_current_user),
 ):
     user_id = current_user["id"]
     with db_session() as conn:
+        total = int(
+            conn.execute(
+                "SELECT COUNT(*) AS cnt FROM split_executions WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()["cnt"]
+        )
+        meta, offset = build_pagination_meta(total, page, limit)
         exec_rows = conn.execute(
             """
             SELECT * FROM split_executions
             WHERE user_id = ?
             ORDER BY id DESC
-            LIMIT ?
+            LIMIT ? OFFSET ?
             """,
-            (user_id, limit),
+            (user_id, limit, offset),
         ).fetchall()
         executions = []
         for ex in exec_rows:
@@ -198,7 +208,11 @@ def list_split_executions(
                     ex, items=[serialize_execution_item(i) for i in item_rows]
                 )
             )
-    return {"executions": executions}
+    return {
+        "executions": executions,
+        "items": executions,
+        **meta,
+    }
 
 
 @router.get("/executions/{execution_id}")
@@ -233,6 +247,7 @@ def get_split_execution_detail(
 
 @router.post("/run-now")
 def trigger_manual_split_run(
+    request: Request,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     current_user: dict = Depends(require_financial_eligibility),
 ):
@@ -288,6 +303,15 @@ def trigger_manual_split_run(
             payload=payload,
             resource_id=execution["id"],
         )
+        log_user_activity(
+            conn,
+            user_id=user_id,
+            category="payments_splits",
+            action="split.manual_run",
+            description=f"Triggered manual split execution {execution.get('payId')}",
+            metadata={"executionId": execution["id"], "payId": execution.get("payId")},
+            request=request,
+        )
     publish_user_event(
         user_id,
         "split.executed",
@@ -299,6 +323,7 @@ def trigger_manual_split_run(
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_split_rule(
     payload: SplitRuleCreateRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     now_iso = utc_iso()
@@ -360,6 +385,16 @@ def create_split_rule(
             "SELECT * FROM split_rules WHERE id = ?",
             (cursor.lastrowid,),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=user_id,
+            category="rules_destinations",
+            action="split_rule.created",
+            description=f"Created split rule '{payload.name.strip()}' ({payload.method}: {payload.value})",
+            metadata={"ruleId": int(cursor.lastrowid), "method": payload.method, "value": payload.value, "status": payload.status},
+            request=request,
+            created_at=now_iso,
+        )
 
     publish_user_event(user_id, "data.changed", data={"resource": "split_rules"})
     return {"splitRule": serialize_split_rule(created)}
@@ -369,6 +404,7 @@ def create_split_rule(
 def update_split_rule(
     rule_id: int,
     payload: SplitRuleUpdateRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     now_iso = utc_iso()
@@ -455,6 +491,16 @@ def update_split_rule(
             "SELECT * FROM split_rules WHERE id = ?",
             (rule_id,),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=user_id,
+            category="rules_destinations",
+            action="split_rule.updated",
+            description=f"Updated split rule '{updated['name']}' ({next_method}: {next_value})",
+            metadata={"ruleId": rule_id, "method": next_method, "value": next_value, "status": next_status},
+            request=request,
+            created_at=now_iso,
+        )
 
     publish_user_event(user_id, "data.changed", data={"resource": "split_rules"})
     return {"splitRule": serialize_split_rule(updated)}
@@ -463,6 +509,7 @@ def update_split_rule(
 @router.patch("/{rule_id}/toggle")
 def toggle_split_rule(
     rule_id: int,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     now_iso = utc_iso()
@@ -503,6 +550,16 @@ def toggle_split_rule(
             "SELECT * FROM split_rules WHERE id = ?",
             (rule_id,),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=user_id,
+            category="rules_destinations",
+            action="split_rule.toggled",
+            description=f"Toggled split rule '{existing['name']}' to {next_status}",
+            metadata={"ruleId": rule_id, "status": next_status},
+            request=request,
+            created_at=now_iso,
+        )
 
     publish_user_event(user_id, "data.changed", data={"resource": "split_rules"})
     return {"splitRule": serialize_split_rule(updated)}
@@ -511,6 +568,7 @@ def toggle_split_rule(
 @router.delete("/{rule_id}")
 def delete_split_rule(
     rule_id: int,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     with db_session() as conn:
@@ -523,5 +581,14 @@ def delete_split_rule(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Split rule not found.",
             )
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="rules_destinations",
+            action="split_rule.deleted",
+            description=f"Deleted split rule #{rule_id}",
+            metadata={"ruleId": rule_id},
+            request=request,
+        )
     publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "split_rules"})
     return {"deleted": True}

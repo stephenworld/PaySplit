@@ -1,10 +1,10 @@
-import html
 import logging
 import re
 import sys
 import requests
 
 from .. import config
+from ..templates.email_layout import render_email_layout
 
 _EMAIL_REGEX = re.compile(r"^[^@\s\"'<>]+@[^@\s\"'<>]+\.[^@\s\"'<>]+$")
 
@@ -31,18 +31,33 @@ class EmailDeliveryError(Exception):
 OTP_EMAIL_COPY = {
     "signup": {
         "subject": "Verify your PaySplit account",
+        "category": "Account Verification",
         "heading": "Confirm your email address",
-        "intro": "Use the 6-digit verification code below to activate your PaySplit account:",
+        "intro": "Use the 6-digit verification code below to activate your PaySplit account and get started.",
+        "action_label": "Email Verification",
+        "cta_label": "Open PaySplit",
+        "cta_path": "",
+        "security_note": "If you did not create a PaySplit account, you can safely ignore this message.",
     },
     "reset": {
         "subject": "Reset your PaySplit password",
-        "heading": "Password reset code",
-        "intro": "Use the 6-digit code below to reset your PaySplit password:",
+        "category": "Account Security",
+        "heading": "Password reset verification code",
+        "intro": "We received a request to reset your PaySplit password. Enter the 6-digit code below to continue.",
+        "action_label": "Password Reset",
+        "cta_label": "Return to PaySplit",
+        "cta_path": "",
+        "security_note": "Never share this verification code with anyone. If you did not request a reset, secure your account immediately.",
     },
     "kyc": {
         "subject": "Your PaySplit identity verification code",
+        "category": "KYC Verification",
         "heading": "Identity verification code",
-        "intro": "Use the 6-digit code below to complete your PaySplit identity check:",
+        "intro": "Enter the 6-digit code below to verify your identity during PaySplit onboarding.",
+        "action_label": "KYC Confirmation",
+        "cta_label": "Continue Onboarding",
+        "cta_path": "/dashboard/onboarding",
+        "security_note": "If you did not start identity verification, please contact support@paysplit.app immediately.",
     },
 }
 
@@ -78,47 +93,24 @@ def _render_otp_email(
 ) -> tuple[str, str, str]:
     copy = OTP_EMAIL_COPY.get(purpose, OTP_EMAIL_COPY["signup"])
     greeting = f"Hi {recipient_name.strip()}," if recipient_name.strip() else "Hello,"
-    safe_greeting = html.escape(greeting)
-    safe_heading = html.escape(copy["heading"])
-    safe_intro = html.escape(copy["intro"])
-    safe_code = html.escape(otp_code)
-    safe_url = html.escape(frontend_url)
-
-    text_body = (
-        f"{greeting}\n\n"
-        f"{copy['intro']}\n\n"
-        f"{otp_code}\n\n"
-        f"This code expires in 15 minutes.\n"
-        f"Open PaySplit: {frontend_url}\n\n"
-        "If you did not request this code, you can safely ignore this email."
+    base_url = frontend_url.rstrip("/")
+    cta_url = f"{base_url}{copy['cta_path']}" if copy["cta_path"] else base_url
+    html_body, text_body = render_email_layout(
+        category=copy["category"],
+        heading=copy["heading"],
+        preheader=f"Your PaySplit verification code is {otp_code}. Valid for 15 minutes.",
+        greeting=greeting,
+        paragraphs=[copy["intro"]],
+        otp_code=otp_code,
+        otp_note="This verification code expires in 15 minutes.",
+        detail_rows=[
+            ("Verification Type", copy["action_label"]),
+            ("Validity Window", "15 minutes"),
+        ],
+        cta_label=copy["cta_label"],
+        cta_url=cta_url,
+        security_note=copy["security_note"],
     )
-
-    html_body = f"""\
-<!doctype html>
-<html>
-  <body style="margin:0;padding:24px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#101828;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #eaecf0;border-radius:16px;padding:32px;">
-      <tr>
-        <td>
-          <p style="margin:0 0 8px;font-size:14px;font-weight:600;color:#33a7f5;">PaySplit</p>
-          <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:#101828;">{safe_heading}</h1>
-          <p style="margin:0 0 12px;font-size:15px;line-height:1.5;color:#475467;">{safe_greeting}</p>
-          <p style="margin:0 0 20px;font-size:15px;line-height:1.5;color:#475467;">{safe_intro}</p>
-          <div style="margin:0 0 20px;padding:16px 20px;background:#f2f8fd;border:1px solid #d1e9ff;border-radius:12px;text-align:center;">
-            <span style="font-size:30px;font-weight:700;letter-spacing:8px;color:#0b3f6c;">{safe_code}</span>
-          </div>
-          <p style="margin:0 0 16px;font-size:13px;line-height:1.5;color:#667085;">
-            This verification code expires in 15 minutes.
-          </p>
-          <p style="margin:0;font-size:13px;line-height:1.5;color:#667085;">
-            Returning to PaySplit? <a href="{safe_url}" style="color:#33a7f5;text-decoration:none;font-weight:600;">Open PaySplit</a>
-          </p>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>"""
-
     return copy["subject"], html_body, text_body
 
 
@@ -281,92 +273,222 @@ def render_event_email(
     details: dict,
     frontend_url: str,
 ) -> tuple[str, str, str]:
-    """Render subject, HTML, and plain-text copy for FR-24 transactional events."""
+    """Render subject, HTML, and plain-text copy for transactional events."""
     greeting = f"Hi {recipient_name.strip()}," if recipient_name.strip() else "Hello,"
+    base_url = frontend_url.rstrip("/")
+
+    category = "Notification"
+    status_badge: str | None = None
+    detail_rows: list[tuple[str, str]] = []
+    breakdown_rows: list[dict] = []
+    breakdown_title = "Split Execution Breakdown"
+    cta_label = "Open Dashboard"
+    cta_url = f"{base_url}/dashboard"
+    security_note = (
+        "This is an automated account update from PaySplit. If something looks unexpected, contact support@paysplit.app."
+    )
+
     if event_type == "welcome":
         subject = "Welcome to PaySplit"
+        category = "Account Active"
+        status_badge = "Verified"
         heading = "Your PaySplit account is active"
-        summary = (
-            "Your email address is verified. Complete your KYC onboarding to unlock your "
-            "dedicated salary collection account and automated split rules."
-        )
+        preheader = "Your email is verified. Complete onboarding to unlock automated salary splitting."
+        paragraphs = [
+            "Your email address has been confirmed and your PaySplit workspace is ready.",
+            "Complete your KYC onboarding next to unlock automated salary splits across your wallets and external beneficiaries.",
+        ]
+        cta_label = "Complete Onboarding"
+        cta_url = f"{base_url}/dashboard/onboarding"
     elif event_type == "verification_result":
         kyc_status = str(details.get("kycStatus", "approved")).replace("_", " ").title()
         masked_acct = details.get("maskedAccountNumber") or "Pending"
         rejection_reason = (details.get("rejectionReason") or "").strip()
         subject = f"PaySplit KYC Verification Update: {kyc_status}"
+        category = "KYC Update"
+        status_badge = kyc_status
         heading = f"Identity verification: {kyc_status}"
+        detail_rows = [
+            ("Verification Status", kyc_status),
+            ("Salary Collection Account", masked_acct),
+        ]
         if kyc_status.lower() == "approved":
-            summary = f"Your verification status is now {kyc_status}. Dedicated salary account: {masked_acct}."
-        elif kyc_status.lower() in {"rejected", "action required", "reverification required"} and rejection_reason:
-            summary = f"Your verification requires attention ({kyc_status}): {rejection_reason}. Sign in to update and resubmit your details."
+            preheader = f"Your PaySplit KYC verification is approved. Account: {masked_acct}."
+            paragraphs = [
+                "Great news—your identity verification has been approved and full PaySplit features are now unlocked.",
+            ]
+            cta_label = "Go to Dashboard"
+            cta_url = f"{base_url}/dashboard"
+        elif kyc_status.lower() in {"rejected", "action required", "reverification required"}:
+            preheader = f"Action needed on your PaySplit KYC verification ({kyc_status})."
+            if rejection_reason:
+                detail_rows.append(("Review Note", rejection_reason))
+            paragraphs = [
+                f"Your verification requires attention ({kyc_status}).",
+                "Sign in to review the feedback above and resubmit your details.",
+            ]
+            cta_label = "Review & Resubmit"
+            cta_url = f"{base_url}/dashboard/onboarding"
         else:
-            summary = f"Your verification status is now {kyc_status}. Sign in to review your next step."
+            preheader = f"Your PaySplit KYC status is currently {kyc_status}."
+            paragraphs = [
+                f"Your verification status has been updated to {kyc_status}.",
+                "Sign in anytime to track progress or review your onboarding checklist.",
+            ]
+            cta_label = "View Status"
+            cta_url = f"{base_url}/dashboard/onboarding"
     elif event_type == "salary_received":
         amount = float(details.get("amount") or 0)
         source = details.get("sourceLabel") or "Employer"
         pay_id = details.get("payId") or ""
+        split_items = details.get("splitItems") or []
         subject = f"Salary Received: ₦{amount:,.2f}"
+        category = "Deposit Received"
+        status_badge = str(details.get("status") or "Confirmed")
         heading = "Confirmed salary deposit received"
-        summary = (
-            f"₦{amount:,.2f} from {source} (Ref: {pay_id}) has been credited and queued for your split rules."
-        )
+        preheader = f"₦{amount:,.2f} from {source} (Ref: {pay_id}) was credited to PaySplit."
+        paragraphs = [
+            f"A confirmed salary deposit from {source} has been credited and processed through your active split rules.",
+        ]
+        detail_rows = [
+            ("Gross Deposit", f"₦{amount:,.2f}"),
+            ("Source", source),
+            ("Reference", pay_id or "—"),
+        ]
+        if details.get("remainingAmount") is not None:
+            detail_rows.append(
+                ("Retained in Salary Account", f"₦{float(details['remainingAmount']):,.2f}")
+            )
+        breakdown_rows = split_items
+        cta_label = "View Transaction"
+        cta_url = f"{base_url}/dashboard/transactions"
+    elif event_type == "admin_salary_payout":
+        amount = float(details.get("amount") or 0)
+        source = details.get("sourceLabel") or "Payroll Disbursement"
+        pay_id = details.get("payId") or ""
+        status_label = str(details.get("status") or "Completed")
+        remaining = float(details.get("remainingAmount") or 0)
+        date_label = str(details.get("date") or "")
+        split_items = details.get("splitItems") or []
+        subject = f"PaySplit Salary Payout: ₦{amount:,.2f} ({pay_id})"
+        category = "Salary Payout"
+        status_badge = status_label
+        heading = "Your salary payout has been processed"
+        preheader = f"₦{amount:,.2f} salary payout ({pay_id}) processed and split across your rules."
+        paragraphs = [
+            f"A salary disbursement of ₦{amount:,.2f} from {source} has been executed on your PaySplit account.",
+        ]
+        detail_rows = [
+            ("Gross Salary Paid", f"₦{amount:,.2f}"),
+            ("Payroll Source", source),
+            ("Payout Reference", pay_id or "—"),
+            ("Retained Balance", f"₦{remaining:,.2f}"),
+        ]
+        if date_label:
+            detail_rows.append(("Processed At", date_label))
+        breakdown_rows = split_items
+        cta_label = "View Payout Receipt"
+        cta_url = f"{base_url}/dashboard/transactions"
     elif event_type == "disbursement_receipt":
         amount = float(details.get("amount") or 0)
         dest = details.get("destination") or "Destination"
         ref = details.get("reference") or ""
         subject = f"PaySplit Receipt: ₦{amount:,.2f} to {dest}"
+        category = "Payment Receipt"
+        status_badge = "Completed"
         heading = "Split disbursement receipt"
-        summary = f"₦{amount:,.2f} was successfully sent to {dest} (Ref: {ref})."
+        preheader = f"₦{amount:,.2f} was sent to {dest} (Ref: {ref})."
+        paragraphs = [
+            f"Your automated split transfer to {dest} completed cleanly.",
+        ]
+        detail_rows = [
+            ("Amount Sent", f"₦{amount:,.2f}"),
+            ("Destination", dest),
+            ("Reference", ref or "—"),
+            ("Settlement Status", "Completed"),
+        ]
+        cta_label = "View Transaction"
+        cta_url = f"{base_url}/dashboard/transactions"
     elif event_type == "failed_transfer_alert":
         dest = details.get("destination") or "Destination"
         reason = details.get("reason") or "Transfer could not be completed."
         ref = details.get("reference") or ""
         subject = f"PaySplit Transfer Alert: {dest}"
-        heading = "Action or attention needed on split rule"
-        summary = f"{dest} ({ref}): {reason}"
+        category = "Transfer Alert"
+        status_badge = "Failed"
+        heading = "Action needed on split transfer"
+        preheader = f"Transfer to {dest} ({ref}) did not complete: {reason}"
+        paragraphs = [
+            "A scheduled split payout could not be settled and requires your review.",
+        ]
+        detail_rows = [
+            ("Destination", dest),
+            ("Reference", ref or "—"),
+            ("Failure Reason", reason),
+        ]
+        cta_label = "Inspect Transactions"
+        cta_url = f"{base_url}/dashboard/transactions"
+    elif event_type == "support_update":
+        ticket_id = details.get("ticketId") or "Support Ticket"
+        ticket_subject = details.get("subject") or "Your inquiry"
+        status_label = str(details.get("status") or "Updated").replace("_", " ").title()
+        admin_response = (details.get("adminResponse") or "").strip()
+        subject = f"PaySplit Support Update ({ticket_id}): {status_label}"
+        category = "Support Update"
+        status_badge = status_label
+        heading = f"Support ticket {ticket_id} updated"
+        preheader = f"Ticket {ticket_id} ({ticket_subject}) is now {status_label}."
+        paragraphs = [
+            f'Our support team updated your request "{ticket_subject}".',
+        ]
+        if admin_response:
+            paragraphs.append(f"Support Reply: {admin_response}")
+        detail_rows = [
+            ("Ticket Reference", ticket_id),
+            ("Subject", ticket_subject),
+            ("Current Status", status_label),
+        ]
+        cta_label = "View Ticket"
+        cta_url = f"{base_url}/dashboard/profile"
     else:  # monthly_summary
         submitted = float(details.get("submittedAmount") or 0)
         wallets_total = float(details.get("walletsTotal") or 0)
         ben_total = float(details.get("beneficiariesTotal") or 0)
         remaining = float(details.get("remainingAmount") or 0)
-        status_label = details.get("status") or "Completed"
+        status_label = str(details.get("status") or "Completed")
+        split_items = details.get("splitItems") or []
         subject = "Your PaySplit Salary Split Summary"
+        category = "Split Summary"
+        status_badge = status_label
         heading = f"Salary Split Summary ({status_label})"
-        summary = (
-            f"Processed ₦{submitted:,.2f}: ₦{wallets_total:,.2f} to Wallets, "
-            f"₦{ben_total:,.2f} to Beneficiaries, and ₦{remaining:,.2f} retained in your salary account."
-        )
+        preheader = f"Processed ₦{submitted:,.2f}: ₦{wallets_total:,.2f} to Wallets, ₦{ben_total:,.2f} to Beneficiaries."
+        paragraphs = [
+            "Here is the summary of how your latest inflow was distributed across your PaySplit rules.",
+        ]
+        detail_rows = [
+            ("Total Processed", f"₦{submitted:,.2f}"),
+            ("Allocated to Wallets", f"₦{wallets_total:,.2f}"),
+            ("Paid to Beneficiaries", f"₦{ben_total:,.2f}"),
+            ("Retained in Salary Account", f"₦{remaining:,.2f}"),
+        ]
+        breakdown_rows = split_items
+        cta_label = "Open Dashboard"
+        cta_url = f"{base_url}/dashboard"
 
-    safe_greeting = html.escape(greeting)
-    safe_heading = html.escape(heading)
-    safe_summary = html.escape(summary)
-    safe_url = html.escape(frontend_url)
-
-    text_body = (
-        f"{greeting}\n\n"
-        f"{summary}\n\n"
-        f"Open PaySplit: {frontend_url}\n"
+    html_body, text_body = render_email_layout(
+        category=category,
+        heading=heading,
+        preheader=preheader,
+        greeting=greeting,
+        paragraphs=paragraphs,
+        status_badge=status_badge,
+        detail_rows=detail_rows,
+        breakdown_title=breakdown_title,
+        breakdown_rows=breakdown_rows,
+        cta_label=cta_label,
+        cta_url=cta_url,
+        security_note=security_note,
     )
-    html_body = f"""\
-<!doctype html>
-<html>
-  <body style="margin:0;padding:24px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#101828;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #eaecf0;border-radius:16px;padding:32px;">
-      <tr>
-        <td>
-          <p style="margin:0 0 8px;font-size:14px;font-weight:600;color:#33a7f5;">PaySplit</p>
-          <h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;color:#101828;">{safe_heading}</h1>
-          <p style="margin:0 0 12px;font-size:15px;line-height:1.5;color:#475467;">{safe_greeting}</p>
-          <p style="margin:0 0 20px;font-size:15px;line-height:1.5;color:#475467;">{safe_summary}</p>
-          <p style="margin:0;font-size:13px;line-height:1.5;color:#667085;">
-            <a href="{safe_url}" style="color:#33a7f5;text-decoration:none;font-weight:600;">View in PaySplit &rarr;</a>
-          </p>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>"""
     return subject, html_body, text_body
 
 

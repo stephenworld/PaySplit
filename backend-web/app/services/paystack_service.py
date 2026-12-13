@@ -367,6 +367,24 @@ def process_successful_charge(conn: sqlite3.Connection, charge_data: dict) -> di
         ),
     )
 
+    from .activity_service import log_user_activity
+
+    log_user_activity(
+        conn,
+        user_id=user_id,
+        category="payments_splits",
+        action="deposit.verified",
+        description=f"Verified Paystack deposit of ₦{amount_ngn:,.2f} ({reference})",
+        metadata={
+            "reference": reference,
+            "amount": amount_ngn,
+            "channel": channel,
+            "executionId": execution["id"],
+        },
+        created_at=now_iso,
+        publish_realtime=False,
+    )
+
     logger.info(
         "Processed Paystack deposit reference=%s user_id=%s amount=%.2f execution_id=%s",
         reference,

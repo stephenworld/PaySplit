@@ -1,6 +1,6 @@
 from datetime import datetime
 import secrets
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from .. import config
 from ..database import db_session
@@ -28,7 +28,10 @@ from ..security import (
     hash_password,
     verify_password,
 )
+from ..services.activity_service import log_user_activity
 from ..services.email_service import dispatch_event_email
+from ..services.notifications_service import create_admin_notifications
+from ..services.realtime_service import publish_admin_event
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -54,7 +57,7 @@ def _set_auth_cookie(response: Response, token: str, remember: bool = False) -> 
 
 
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
-def signup(payload: SignupRequest):
+def signup(payload: SignupRequest, request: Request = None):
     normalized_email = payload.email.strip().lower()
     raw_phone = (payload.phone or "").strip()
     dial_code = (payload.dial_code or "+234").strip() or "+234"
@@ -162,6 +165,40 @@ def signup(payload: SignupRequest):
                 )
         raise
 
+    if created_new_user and target_user_id is not None:
+        full_name = f"{payload.first_name.strip()} {payload.last_name.strip()}".strip() or normalized_email
+        with db_session() as conn:
+            log_user_activity(
+                conn,
+                user_id=target_user_id,
+                category="auth_kyc",
+                action="auth.registered",
+                description=f"Registered account ({normalized_email})",
+                metadata={"email": normalized_email},
+                request=request,
+                created_at=now_iso,
+                publish_realtime=False,
+            )
+            create_admin_notifications(
+                conn,
+                title="New User Signup",
+                message=f"{full_name} ({normalized_email}) created a PaySplit account.",
+                event_type="user.registered",
+                action_label="View User",
+                action_path=f"/admin/users/{target_user_id}",
+                created_at=now_iso,
+            )
+        publish_admin_event(
+            "user.registered",
+            user_id=target_user_id,
+            data={
+                "userId": target_user_id,
+                "fullName": full_name,
+                "email": normalized_email,
+                "createdAt": now_iso,
+            },
+        )
+
     response = {
         "message": "Verification code sent.",
         "requiresVerification": True,
@@ -173,7 +210,7 @@ def signup(payload: SignupRequest):
 
 
 @router.post("/verify-otp")
-def verify_otp(payload: VerifyOtpRequest, response: Response):
+def verify_otp(payload: VerifyOtpRequest, response: Response, request: Request = None):
     normalized_email = payload.email.strip().lower()
     with db_session() as conn:
         user_row = conn.execute(
@@ -208,6 +245,15 @@ def verify_otp(payload: VerifyOtpRequest, response: Response):
             "SELECT * FROM users WHERE id = ?",
             (user_row["id"],),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(user_row["id"]),
+            category="auth_kyc",
+            action="auth.verified",
+            description=f"Verified {payload.purpose} OTP code",
+            metadata={"purpose": payload.purpose},
+            request=request,
+        )
 
     token = create_access_token(updated_user["id"], updated_user["email"])
     _set_auth_cookie(response, token)
@@ -270,7 +316,7 @@ def resend_otp(payload: ResendOtpRequest):
 
 
 @router.post("/login")
-def login(payload: LoginRequest, response: Response):
+def login(payload: LoginRequest, response: Response, request: Request = None):
     normalized_email = payload.email.strip().lower()
     with db_session() as conn:
         user_row = conn.execute(
@@ -300,6 +346,17 @@ def login(payload: LoginRequest, response: Response):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=detail,
+        )
+
+    with db_session() as conn:
+        log_user_activity(
+            conn,
+            user_id=int(user_row["id"]),
+            category="auth_kyc",
+            action="auth.login",
+            description="Signed in to PaySplit account",
+            metadata={"remember": bool(payload.remember)},
+            request=request,
         )
 
     token = create_access_token(user_row["id"], user_row["email"])
@@ -343,7 +400,7 @@ def forgot_password(payload: ForgotPasswordRequest):
 
 
 @router.post("/reset-password")
-def reset_password(payload: ResetPasswordRequest):
+def reset_password(payload: ResetPasswordRequest, request: Request = None):
     normalized_email = payload.email.strip().lower()
     with db_session() as conn:
         user_row = conn.execute(
@@ -367,6 +424,14 @@ def reset_password(payload: ResetPasswordRequest):
                 utc_now().strftime("%d.%m.%Y"),
                 user_row["id"],
             ),
+        )
+        log_user_activity(
+            conn,
+            user_id=int(user_row["id"]),
+            category="auth_kyc",
+            action="auth.password_reset",
+            description="Reset account password via verification OTP",
+            request=request,
         )
     return {"message": "Password updated successfully. You can now sign in."}
 

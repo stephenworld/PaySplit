@@ -2,7 +2,7 @@ import base64
 from datetime import date
 from pathlib import Path
 from typing import Literal
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 
 from .. import config
 from ..database import db_session
@@ -24,6 +24,7 @@ from ..schemas import (
     ProfileBasicsRequest,
 )
 from ..security import get_current_user
+from ..services.activity_service import log_user_activity
 from ..services.email_service import dispatch_event_email
 from ..services.notifications_service import (
     create_admin_notifications,
@@ -84,6 +85,7 @@ def _validate_kyc_document(
 @router.put("/profile-basics")
 def update_profile_basics(
     payload: ProfileBasicsRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     phone_error = validate_phone_for_dial_code(payload.dial_code, payload.phone)
@@ -113,6 +115,15 @@ def update_profile_basics(
             "SELECT * FROM users WHERE id = ?",
             (current_user["id"],),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="auth_kyc",
+            action="onboarding.profile_basics",
+            description="Completed onboarding profile basics",
+            metadata={"country": payload.country.strip()},
+            request=request,
+        )
 
     publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "profile_basics"})
     return {"user": serialize_user(updated)}
@@ -121,6 +132,7 @@ def update_profile_basics(
 @router.patch("/progress")
 def update_onboarding_progress(
     payload: OnboardingProgressRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     with db_session() as conn:
@@ -137,6 +149,15 @@ def update_onboarding_progress(
             "SELECT * FROM users WHERE id = ?",
             (current_user["id"],),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="auth_kyc",
+            action="onboarding.step_updated",
+            description=f"Advanced onboarding progress to step {payload.step}",
+            metadata={"step": payload.step},
+            request=request,
+        )
 
     publish_user_event(int(current_user["id"]), "data.changed", data={"resource": "profile_basics"})
     return {"user": serialize_user(updated)}
@@ -145,6 +166,7 @@ def update_onboarding_progress(
 @router.post("/identity/initiate")
 def initiate_identity_verification(
     payload: IdentityInitiateRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     cleaned = payload.id_number.strip()
@@ -194,6 +216,15 @@ def initiate_identity_verification(
             ),
         )
         otp_code = issue_otp(conn, current_user["email"], "kyc")
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="auth_kyc",
+            action="kyc.identity_initiated",
+            description=f"Initiated {payload.method.upper()} identity verification",
+            metadata={"region": payload.region, "method": payload.method, "last4": cleaned[-4:]},
+            request=request,
+        )
 
     dispatch_otp_email(
         to_email=current_user["email"],
@@ -214,6 +245,7 @@ def initiate_identity_verification(
 @router.post("/identity/verify-otp")
 def verify_identity_otp(
     payload: IdentityVerifyOtpRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     with db_session() as conn:
@@ -230,11 +262,20 @@ def verify_identity_otp(
             "SELECT * FROM users WHERE id = ?",
             (current_user["id"],),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="auth_kyc",
+            action="kyc.otp_verified",
+            description="Verified KYC identity OTP step",
+            request=request,
+        )
     return {"verified": True, "user": serialize_user(updated)}
 
 
 @router.post("/identity/document", status_code=status.HTTP_201_CREATED)
 async def upload_international_identity_document(
+    request: Request,
     method: Literal["passport", "license"] = Form(...),
     legal_name: str = Form(..., min_length=2, max_length=120),
     date_of_birth: str = Form(..., min_length=8, max_length=24),
@@ -340,6 +381,16 @@ async def upload_international_identity_document(
             "SELECT * FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(user_id),
+            category="auth_kyc",
+            action="kyc.document_submitted",
+            description=f"Submitted international {method} document for KYC review",
+            metadata={"method": method, "fileName": safe_name},
+            request=request,
+            created_at=now_iso,
+        )
 
     publish_user_event(int(user_id), "kyc.updated", data={"kycStatus": "pending_review"})
     return {
@@ -380,7 +431,7 @@ def download_own_kyc_document(
 
 
 @router.post("/resubmit")
-def resubmit_kyc(current_user: dict = Depends(get_current_user)):
+def resubmit_kyc(request: Request, current_user: dict = Depends(get_current_user)):
     with db_session() as conn:
         conn.execute(
             """
@@ -397,6 +448,14 @@ def resubmit_kyc(current_user: dict = Depends(get_current_user)):
             "SELECT * FROM users WHERE id = ?",
             (current_user["id"],),
         ).fetchone()
+        log_user_activity(
+            conn,
+            user_id=int(current_user["id"]),
+            category="auth_kyc",
+            action="kyc.resubmitted",
+            description="Restarted KYC resubmission flow",
+            request=request,
+        )
     publish_user_event(int(current_user["id"]), "kyc.updated", data={"kycStatus": "in_progress"})
     return {"user": serialize_user(updated)}
 
@@ -404,6 +463,7 @@ def resubmit_kyc(current_user: dict = Depends(get_current_user)):
 @router.post("/liveness")
 def complete_liveness_verification(
     payload: LivenessVerifyRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     now_iso = utc_iso()
@@ -498,6 +558,19 @@ def complete_liveness_verification(
                 ),
             },
             is_mandatory=True,
+        )
+        log_user_activity(
+            conn,
+            user_id=int(user_id),
+            category="auth_kyc",
+            action="kyc.liveness_approved",
+            description="Completed live camera face verification (KYC approved)",
+            metadata={
+                "provider": liveness_res["provider"],
+                "confidence": liveness_res.get("confidence"),
+            },
+            request=request,
+            created_at=now_iso,
         )
 
     publish_user_event(int(user_id), "kyc.updated", data={"kycStatus": "approved"})
