@@ -2092,6 +2092,48 @@ class PaySplitApiTestCase(unittest.TestCase):
         )
         self.assertEqual(other_user_wallet.status_code, 201, other_user_wallet.text)
 
+    def test_database_url_parsing_wal_pragmas_and_parent_directory_creation(self):
+        from app import config, database
+
+        self.assertEqual(
+            config.parse_sqlite_database_url("sqlite:///./paysplit.db"),
+            (config.BASE_DIR / "paysplit.db").resolve(),
+        )
+        self.assertEqual(
+            config.parse_sqlite_database_url("sqlite:////data/paysplit.db"),
+            Path("/data/paysplit.db"),
+        )
+        self.assertEqual(
+            config.parse_sqlite_database_url("sqlite+aiosqlite:////tmp/custom/sub.db"),
+            Path("/tmp/custom/sub.db"),
+        )
+        self.assertEqual(
+            config.parse_sqlite_database_url("sqlite:///:memory:"),
+            ":memory:",
+        )
+
+        nested_db = Path(self.temp_dir.name) / "nested" / "volume" / "paysplit.db"
+        orig_db = config.DATABASE_PATH
+        try:
+            config.DATABASE_PATH = nested_db
+            with database.get_connection() as conn:
+                journal = conn.execute("PRAGMA journal_mode;").fetchone()[0]
+                sync_mode = conn.execute("PRAGMA synchronous;").fetchone()[0]
+                busy_timeout = conn.execute("PRAGMA busy_timeout;").fetchone()[0]
+                foreign_keys = conn.execute("PRAGMA foreign_keys;").fetchone()[0]
+
+            self.assertTrue(nested_db.parent.is_dir())
+            self.assertEqual(str(journal).lower(), "wal")
+            self.assertEqual(int(sync_mode), 1)
+            self.assertEqual(int(busy_timeout), 30000)
+            self.assertEqual(int(foreign_keys), 1)
+
+            status_info = database.get_sqlite_runtime_status()
+            self.assertEqual(status_info["path"], str(nested_db))
+            self.assertEqual(status_info["journal_mode"], "wal")
+        finally:
+            config.DATABASE_PATH = orig_db
+
 
 if __name__ == "__main__":
     unittest.main()

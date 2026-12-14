@@ -49,9 +49,51 @@ SECRET_KEY = _clean_env("PAYSPLIT_SECRET_KEY", DEV_DEFAULT_SECRET_KEY)
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("PAYSPLIT_TOKEN_EXPIRE_MINUTES", "1440"))
 
+def parse_sqlite_database_url(database_url: str) -> Path | str:
+    """Resolve sqlite:/// or sqlite+aiosqlite:/// URLs (plus :memory:) to a target path."""
+    raw = (database_url or "").strip()
+    if not raw or raw == ":memory:":
+        return ":memory:" if raw == ":memory:" else BASE_DIR / "paysplit.db"
+
+    without_query = raw.split("?", 1)[0].strip()
+    for prefix in ("sqlite+aiosqlite:///", "sqlite:///"):
+        if without_query.lower().startswith(prefix):
+            target = without_query[len(prefix):]
+            if not target or target == ":memory:":
+                return ":memory:"
+            candidate = Path(target)
+            return candidate if candidate.is_absolute() else (BASE_DIR / candidate).resolve()
+
+    if without_query.lower().startswith("sqlite:"):
+        raise ValueError(
+            "Unsupported SQLite DATABASE_URL format. Use sqlite:///./paysplit.db or sqlite:////data/paysplit.db."
+        )
+
+    candidate = Path(without_query)
+    return candidate if candidate.is_absolute() else (BASE_DIR / candidate).resolve()
+
+
 _volume_dir = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
 _default_db = Path(_volume_dir) / "paysplit.db" if _volume_dir else BASE_DIR / "paysplit.db"
-DATABASE_PATH = Path(os.getenv("PAYSPLIT_DB_PATH", str(_default_db)))
+_raw_database_url = _clean_env("DATABASE_URL", "")
+_raw_paysplit_db_path = _clean_env("PAYSPLIT_DB_PATH", "")
+
+if _raw_database_url:
+    DATABASE_URL = _raw_database_url
+    DATABASE_PATH = parse_sqlite_database_url(_raw_database_url)
+elif _raw_paysplit_db_path:
+    DATABASE_PATH = Path(_raw_paysplit_db_path)
+    DATABASE_URL = f"sqlite:///{DATABASE_PATH}"
+else:
+    DATABASE_PATH = _default_db
+    DATABASE_URL = (
+        f"sqlite:///{_default_db}" if _volume_dir else "sqlite:///./paysplit.db"
+    )
+
+if isinstance(DATABASE_PATH, Path):
+    _db_dir = os.path.dirname(str(DATABASE_PATH))
+    if _db_dir:
+        os.makedirs(_db_dir, exist_ok=True)
 
 DEFAULT_PROD_FRONTEND_URL = "https://paysplit-pi.vercel.app"
 _default_cors_origins = (
@@ -174,9 +216,14 @@ def validate_startup_config() -> list[str]:
             "PAYSPLIT_CORS_ORIGINS must include at least one explicit frontend origin in production."
         )
 
-    if not os.getenv("RAILWAY_VOLUME_MOUNT_PATH"):
+    has_persistent_db_url = bool(_raw_database_url) and (
+        isinstance(DATABASE_PATH, Path)
+        and DATABASE_PATH.is_absolute()
+        and not str(DATABASE_PATH).startswith(str(BASE_DIR))
+    )
+    if not os.getenv("RAILWAY_VOLUME_MOUNT_PATH") and not has_persistent_db_url:
         warnings.append(
-            f"RAILWAY_VOLUME_MOUNT_PATH is not set; SQLite database at {DATABASE_PATH} will not persist across redeploys."
+            f"Neither RAILWAY_VOLUME_MOUNT_PATH nor a persistent volume DATABASE_URL is set; SQLite database at {DATABASE_PATH} will not persist across redeploys."
         )
 
     if not BREVO_API_KEY or not EMAIL_FROM:

@@ -18,7 +18,7 @@ from .config import (
     is_dev_env,
     validate_startup_config,
 )
-from .database import check_db_health, init_db
+from .database import check_db_health, get_sqlite_runtime_status, init_db
 from .routers import (
     admin,
     auth,
@@ -52,6 +52,12 @@ async def lifespan(_app: FastAPI):
     for warning in warnings:
         logger.warning(warning)
     init_db()
+    db_status = get_sqlite_runtime_status()
+    logger.info(
+        "SQLite database ready (path=%s, journal_mode=%s)",
+        db_status["path"],
+        db_status["journal_mode"],
+    )
     logger.info("PaySplit API ready (env=%s, origins=%s)", PAYSPLIT_ENV, CORS_ORIGINS)
     yield
 

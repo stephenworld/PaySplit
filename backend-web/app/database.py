@@ -1,5 +1,7 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import os
+from pathlib import Path
 import secrets
 import sqlite3
 from typing import Iterator
@@ -91,17 +93,47 @@ DEFAULT_NOTIFICATION_PREFS = [
 ]
 
 
-def get_connection() -> sqlite3.Connection:
-    config.DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(config.DATABASE_PATH), check_same_thread=False, timeout=30.0)
+def _configure_sqlite_connection(conn: sqlite3.Connection) -> str:
+    """Apply WAL journal, lock timeout, sync mode, and FK pragmas to a SQLite connection."""
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
-    conn.execute("PRAGMA busy_timeout = 5000;")
+    conn.execute("PRAGMA busy_timeout = 30000;")
+    conn.execute("PRAGMA synchronous = NORMAL;")
+    journal_mode = "unknown"
     try:
-        conn.execute("PRAGMA journal_mode = WAL;")
+        row = conn.execute("PRAGMA journal_mode = WAL;").fetchone()
+        if row is not None:
+            journal_mode = str(row[0]).lower()
     except sqlite3.OperationalError:
         pass
+    return journal_mode
+
+
+def get_connection() -> sqlite3.Connection:
+    db_target = config.DATABASE_PATH
+    if str(db_target) == ":memory:":
+        connect_target = ":memory:"
+    else:
+        db_path = Path(db_target)
+        db_dir = os.path.dirname(str(db_path))
+        if db_dir:
+            os.makedirs(db_dir, exist_ok=True)
+        connect_target = str(db_path)
+
+    conn = sqlite3.connect(connect_target, check_same_thread=False, timeout=30.0)
+    _configure_sqlite_connection(conn)
     return conn
+
+
+def get_sqlite_runtime_status() -> dict[str, str]:
+    """Return active SQLite target path and confirmed journal_mode for startup verification."""
+    with get_connection() as conn:
+        row = conn.execute("PRAGMA journal_mode;").fetchone()
+        journal_mode = str(row[0]).lower() if row is not None else "unknown"
+    return {
+        "path": str(config.DATABASE_PATH),
+        "journal_mode": journal_mode,
+    }
 
 
 def _ensure_column(

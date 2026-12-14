@@ -147,7 +147,8 @@ Grounded in [`backend-web/app/config.py`](backend-web/app/config.py) and [`backe
 | `PAYSPLIT_ENV` | `development` (or `RAILWAY_ENVIRONMENT_NAME`) | `production` | Controls dev fallbacks, Swagger docs visibility, and strict startup checks |
 | `PAYSPLIT_SECRET_KEY` | Dev-only fallback string | `your-32-plus-char-random-secret` | JWT signing key (must be >= 32 unique chars outside dev) |
 | `PAYSPLIT_TOKEN_EXPIRE_MINUTES` | `1440` | `1440` | JWT access token lifetime in minutes |
-| `PAYSPLIT_DB_PATH` | `backend-web/paysplit.db` (or `<RAILWAY_VOLUME_MOUNT_PATH>/paysplit.db`) | `/data/paysplit.db` | Explicit SQLite file path |
+| `DATABASE_URL` | `sqlite:///./paysplit.db` (or `sqlite:///<RAILWAY_VOLUME_MOUNT_PATH>/paysplit.db`) | `sqlite:////data/paysplit.db` | SQLite connection URL (`sqlite:///`, `sqlite+aiosqlite:///`, or `:memory:`) |
+| `PAYSPLIT_DB_PATH` | `backend-web/paysplit.db` (or `<RAILWAY_VOLUME_MOUNT_PATH>/paysplit.db`) | `/data/paysplit.db` | Fallback explicit SQLite file path when `DATABASE_URL` is unset |
 | `RAILWAY_VOLUME_MOUNT_PATH` | Unset | `/data` | Railway persistent volume directory for `paysplit.db` |
 | `PAYSPLIT_DISABLE_DOTENV` | Unset | `1` | Set to `1` to skip reading `backend-web/.env` (useful in CI/tests) |
 | `PAYSPLIT_CORS_ORIGINS` | Dev localhost origins / `https://paysplit-pi.vercel.app` in prod | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed CORS origins (`*` is rejected) |
@@ -239,14 +240,15 @@ Backend tests run against isolated temporary SQLite databases with mocked extern
 
 #### Backend (Railway)
 - Deploy `backend-web/` using [`backend-web/railway.json`](backend-web/railway.json) and [`backend-web/Procfile`](backend-web/Procfile):
-  - Start command: `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'`
+  - Start command: `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --proxy-headers --forwarded-allow-ips='*'` (single worker prevents multi-process SQLite file lock contention on the mounted volume)
   - Healthcheck path: `/api/health`
-- Set the required Railway environment variables:
+- Attach a **Railway Volume** mounted at `/data` and configure persistence:
+  - Set `DATABASE_URL=sqlite:////data/paysplit.db` (note the 4 slashes for absolute `/data/paysplit.db`; PaySplit auto-creates parent directories and enables SQLite WAL mode, `synchronous=NORMAL`, `busy_timeout=30000`, and `foreign_keys=ON` on startup)
+- Set the remaining required Railway environment variables:
   - `PAYSPLIT_ENV=production`
   - `PAYSPLIT_SECRET_KEY` (unique 32+ character secret)
   - `PAYSPLIT_CORS_ORIGINS=https://paysplit-pi.vercel.app`
   - `FRONTEND_URL=https://paysplit-pi.vercel.app`
-  - `RAILWAY_VOLUME_MOUNT_PATH` (mount path so `paysplit.db` persists across redeploys)
   - `BREVO_API_KEY`, `BREVO_API_URL`, `EMAIL_FROM`, `EMAIL_FROM_NAME=PaySplit`
   - `PAYSTACK_SECRET_KEY`, `PAYSTACK_PUBLIC_KEY`, `PAYSTACK_DVA_MODE` (`shared` or `dedicated`), `PAYSTACK_TRANSFERS_ENABLED` (`true` or `false`)
   - `KYC_PROVIDER=local`, `KYC_REQUIRE_LIVENESS_IMAGE=true`
