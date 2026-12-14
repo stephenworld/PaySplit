@@ -14,8 +14,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .config import (
     CORS_ORIGINS,
     CORS_ORIGIN_REGEX,
+    ENABLE_DOCS,
     PAYSPLIT_ENV,
-    is_dev_env,
     validate_startup_config,
 )
 from .database import check_db_health, get_sqlite_runtime_status, init_db
@@ -65,9 +65,9 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="PaySplit API",
     version="1.0.0",
-    docs_url="/docs" if is_dev_env() else None,
-    redoc_url="/redoc" if is_dev_env() else None,
-    openapi_url="/openapi.json" if is_dev_env() else None,
+    docs_url="/docs" if ENABLE_DOCS else None,
+    redoc_url="/redoc" if ENABLE_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_DOCS else None,
     lifespan=lifespan,
 )
 

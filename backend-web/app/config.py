@@ -150,6 +150,9 @@ PAYSTACK_SHARED_ACCOUNT_NAME = _clean_env("PAYSTACK_SHARED_ACCOUNT_NAME", "")
 KYC_PROVIDER = (_clean_env("KYC_PROVIDER", "local").lower() or "local")
 KYC_REQUIRE_LIVENESS_IMAGE = _clean_bool("KYC_REQUIRE_LIVENESS_IMAGE", True)
 
+# Interactive Swagger/ReDoc API docs toggle (enabled by default; set ENABLE_DOCS=false to disable)
+ENABLE_DOCS = _clean_bool("ENABLE_DOCS", True)
+
 
 def is_dedicated_dva_enabled() -> bool:
     """Return True when per-user Paystack Dedicated Virtual Accounts are enabled."""

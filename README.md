@@ -170,6 +170,7 @@ Grounded in [`backend-web/app/config.py`](backend-web/app/config.py) and [`backe
 | `PAYSTACK_SHARED_ACCOUNT_NAME` | `""` | `PaySplit Shared Test` | Optional shared receiving account name displayed in `shared` mode |
 | `KYC_PROVIDER` | `local` | `local` | Identity verification pipeline mode |
 | `KYC_REQUIRE_LIVENESS_IMAGE` | `true` | `true` | Requires live camera JPEG/PNG face snapshot before KYC approval |
+| `ENABLE_DOCS` | `true` | `true` | Enables `/docs`, `/redoc`, and `/openapi.json` regardless of `PAYSPLIT_ENV` |
 | `PAYSPLIT_ADMIN_EMAIL` | `admin@paysplit.local` (dev) / `""` (prod) | `admin@yourdomain.com` | Initial Super Admin email seeded on startup if configured |
 | `PAYSPLIT_ADMIN_PASSWORD` | `AdminPass123!` (dev) / `""` (prod) | `strong-admin-password` | Initial Super Admin password seeded on startup |
 | `PAYSPLIT_ADMIN_FIRST_NAME` | `Marcus` | `Marcus` | First name for the seeded Super Admin user |
@@ -194,7 +195,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 - **Health Check:** `http://localhost:8000/api/health`
-- **Swagger UI (`docs_url`):** `http://localhost:8000/docs` (enabled automatically when `PAYSPLIT_ENV=development`, disabled in production)
+- **Swagger UI (`docs_url`):** `http://localhost:8000/docs` (controlled by `ENABLE_DOCS`, defaulting to `true`)
 
 2. **Start the Frontend Dev Server** (in a second terminal, from `frontend-web/`):
 

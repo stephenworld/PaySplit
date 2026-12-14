@@ -2134,6 +2134,32 @@ class PaySplitApiTestCase(unittest.TestCase):
         finally:
             config.DATABASE_PATH = orig_db
 
+    def test_interactive_api_docs_enabled_independently_of_env(self):
+        from app import config
+
+        self.assertTrue(config.ENABLE_DOCS)
+        for endpoint in ("/docs", "/redoc", "/openapi.json"):
+            res = requests.get(f"{self.base_url}{endpoint}", timeout=5)
+            self.assertEqual(res.status_code, 200, f"{endpoint} returned {res.status_code}")
+
+        orig_enable_docs = os.environ.get("ENABLE_DOCS")
+        orig_env = os.environ.get("PAYSPLIT_ENV")
+        try:
+            os.environ["PAYSPLIT_ENV"] = "production"
+            os.environ.pop("ENABLE_DOCS", None)
+            self.assertTrue(config._clean_bool("ENABLE_DOCS", True))
+            os.environ["ENABLE_DOCS"] = "false"
+            self.assertFalse(config._clean_bool("ENABLE_DOCS", True))
+        finally:
+            if orig_enable_docs is None:
+                os.environ.pop("ENABLE_DOCS", None)
+            else:
+                os.environ["ENABLE_DOCS"] = orig_enable_docs
+            if orig_env is None:
+                os.environ.pop("PAYSPLIT_ENV", None)
+            else:
+                os.environ["PAYSPLIT_ENV"] = orig_env
+
 
 if __name__ == "__main__":
     unittest.main()
