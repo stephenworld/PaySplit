@@ -627,6 +627,36 @@ def init_db() -> None:
             """
         )
 
+        # Normalize and disambiguate any pre-existing wallet names before enforcing per-user uniqueness
+        wallet_rows = conn.execute(
+            "SELECT id, user_id, name FROM wallets ORDER BY user_id ASC, id ASC"
+        ).fetchall()
+        seen_wallet_keys: set[tuple[int, str]] = set()
+        for row in wallet_rows:
+            uid = int(row["user_id"])
+            clean_name = " ".join(str(row["name"] or "").strip().split()) or f"Wallet {row['id']}"
+            key = (uid, clean_name.lower())
+            if key not in seen_wallet_keys and clean_name == row["name"]:
+                seen_wallet_keys.add(key)
+                continue
+            candidate = clean_name
+            suffix = 2
+            while (uid, candidate.lower()) in seen_wallet_keys:
+                candidate = f"{clean_name} ({suffix})"
+                suffix += 1
+            seen_wallet_keys.add((uid, candidate.lower()))
+            conn.execute(
+                "UPDATE wallets SET name = ? WHERE id = ?",
+                (candidate, int(row["id"])),
+            )
+
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_unique_user_name
+            ON wallets (user_id, LOWER(name))
+            """
+        )
+
         now_iso = datetime.now(timezone.utc).isoformat()
         conn.execute(
             "INSERT OR IGNORE INTO platform_settings (id, updated_at) VALUES (1, ?)",

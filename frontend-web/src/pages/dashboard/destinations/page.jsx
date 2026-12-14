@@ -325,6 +325,7 @@ export default function Destinations() {
           key={editingWallet?.id ?? "new-wallet"}
           isOpen={walletModalOpen}
           initialWallet={editingWallet}
+          existingWallets={wallets}
           onClose={() => {
             setWalletModalOpen(false);
             setEditingWallet(null);

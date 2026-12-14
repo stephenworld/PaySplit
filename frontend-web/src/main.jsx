@@ -1,9 +1,10 @@
 import ReactDOM from "react-dom/client";
 import { StrictMode } from "react";
-import { createBrowserRouter, RouterProvider } from "react-router";
+import { createBrowserRouter, Outlet, RouterProvider } from "react-router";
 import { AuthProvider } from "./context/AuthContext.jsx";
 import ProtectedRoute from "./components/auth/ProtectedRoute.jsx";
 import RouteFallback from "./components/RouteFallback.jsx";
+import ScrollToTop from "./components/ScrollToTop.jsx";
 import LandingPage from "./pages/landing-page/page.jsx";
 import Dashboard from "./pages/dashboard/page.jsx";
 import DashboardHome from "./pages/dashboard/home/page.jsx";
@@ -27,55 +28,61 @@ import AdminSettingsPage from "./pages/admin/AdminSettingsPage.jsx";
 
 const router = createBrowserRouter([
   {
-    Component: LandingPage,
-    path: "/",
-    errorElement: <RouteFallback />,
-  },
-  {
-    path: "/admin/login",
-    Component: AdminLoginPage,
-    errorElement: <RouteFallback />,
-  },
-  {
-    path: "admin",
     element: (
-      <AdminRoute>
-        <AdminLayout />
-      </AdminRoute>
+      <ScrollToTop>
+        <Outlet />
+      </ScrollToTop>
     ),
     errorElement: <RouteFallback />,
     children: [
-      { index: true, Component: AdminOverviewPage },
-      { path: "users", Component: AdminUsersPage },
-      { path: "users/:userId", Component: AdminUserDetailPage },
-      { path: "transactions", Component: AdminTransactionsPage },
-      { path: "destinations", Component: AdminDestinationsPage },
-      { path: "support", Component: AdminSupportPage },
-      { path: "audit-logs", Component: AdminAuditLogsPage },
-      { path: "settings", Component: AdminSettingsPage },
+      {
+        Component: LandingPage,
+        path: "/",
+      },
+      {
+        path: "/admin/login",
+        Component: AdminLoginPage,
+      },
+      {
+        path: "admin",
+        element: (
+          <AdminRoute>
+            <AdminLayout />
+          </AdminRoute>
+        ),
+        children: [
+          { index: true, Component: AdminOverviewPage },
+          { path: "users", Component: AdminUsersPage },
+          { path: "users/:userId", Component: AdminUserDetailPage },
+          { path: "transactions", Component: AdminTransactionsPage },
+          { path: "destinations", Component: AdminDestinationsPage },
+          { path: "support", Component: AdminSupportPage },
+          { path: "audit-logs", Component: AdminAuditLogsPage },
+          { path: "settings", Component: AdminSettingsPage },
+        ],
+      },
+      {
+        element: (
+          <ProtectedRoute>
+            <Dashboard />
+          </ProtectedRoute>
+        ),
+        path: "dashboard",
+        children: [
+          { index: true, Component: DashboardHome },
+          { path: "onboarding", Component: Onboarding },
+          { path: "transactions", Component: Transactions },
+          { path: "destinations", Component: Destinations },
+          { path: "split-rules", Component: SplitRules },
+          { path: "profile", Component: Profile },
+          { path: "analytics", Component: Analytics },
+        ],
+      },
+      {
+        path: "*",
+        element: <RouteFallback notFound />,
+      },
     ],
-  },
-  {
-    element: (
-      <ProtectedRoute>
-        <Dashboard />
-      </ProtectedRoute>
-    ),
-    path: "dashboard",
-    errorElement: <RouteFallback />,
-    children: [
-      { index: true, Component: DashboardHome },
-      { path: "onboarding", Component: Onboarding },
-      { path: "transactions", Component: Transactions },
-      { path: "destinations", Component: Destinations },
-      { path: "split-rules", Component: SplitRules },
-      { path: "profile", Component: Profile },
-      { path: "analytics", Component: Analytics },
-    ],
-  },
-  {
-    path: "*",
-    element: <RouteFallback notFound />,
   },
 ]);
 

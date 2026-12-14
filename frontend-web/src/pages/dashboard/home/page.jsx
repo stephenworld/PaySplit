@@ -1321,6 +1321,7 @@ export default function DashboardHome() {
       {/* Create Wallet Modal */}
       <CreateWalletModal
         isOpen={walletModalOpen}
+        existingWallets={wallets}
         onClose={() => setWalletModalOpen(false)}
         onCreate={addWallet}
       />

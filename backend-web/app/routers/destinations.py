@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import datetime
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 
@@ -27,6 +28,29 @@ from ..services.ledger_service import (
 from ..services.realtime_service import publish_user_event
 
 router = APIRouter(tags=["destinations"])
+
+DUPLICATE_WALLET_NAME_DETAIL = (
+    "You already have a wallet with this name. Please choose a different name."
+)
+
+
+def _ensure_unique_wallet_name(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    name: str,
+    exclude_wallet_id: int | None = None,
+) -> None:
+    query = "SELECT id FROM wallets WHERE user_id = ? AND LOWER(name) = LOWER(?)"
+    params: list[object] = [user_id, name]
+    if exclude_wallet_id is not None:
+        query += " AND id != ?"
+        params.append(exclude_wallet_id)
+    if conn.execute(query, tuple(params)).fetchone():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=DUPLICATE_WALLET_NAME_DETAIL,
+        )
 
 
 @router.get("/banks")
@@ -117,24 +141,36 @@ def create_wallet(
 ):
     now_iso = utc_iso()
     target = 0.0 if payload.no_target else float(payload.target_amount)
+    wallet_name = " ".join(payload.name.strip().split())
 
     with db_session() as conn:
-        cursor = conn.execute(
-            """
-            INSERT INTO wallets (user_id, name, category, description, target_amount, accent, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                current_user["id"],
-                payload.name.strip(),
-                payload.category.strip(),
-                payload.description.strip(),
-                target,
-                payload.accent,
-                now_iso,
-                now_iso,
-            ),
+        _ensure_unique_wallet_name(
+            conn,
+            user_id=int(current_user["id"]),
+            name=wallet_name,
         )
+        try:
+            cursor = conn.execute(
+                """
+                INSERT INTO wallets (user_id, name, category, description, target_amount, accent, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    current_user["id"],
+                    wallet_name,
+                    payload.category.strip(),
+                    payload.description.strip(),
+                    target,
+                    payload.accent,
+                    now_iso,
+                    now_iso,
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=DUPLICATE_WALLET_NAME_DETAIL,
+            ) from exc
         created = conn.execute(
             "SELECT * FROM wallets WHERE id = ?",
             (cursor.lastrowid,),
@@ -144,7 +180,7 @@ def create_wallet(
             user_id=int(current_user["id"]),
             category="rules_destinations",
             action="destination.wallet_created",
-            description=f"Created wallet '{payload.name.strip()}' ({payload.category.strip()})",
+            description=f"Created wallet '{wallet_name}' ({payload.category.strip()})",
             metadata={"walletId": int(cursor.lastrowid), "category": payload.category.strip()},
             request=request,
             created_at=now_iso,
@@ -173,7 +209,17 @@ def update_wallet(
                 detail="Wallet not found.",
             )
 
-        next_name = payload.name.strip() if payload.name is not None else existing["name"]
+        next_name = (
+            " ".join(payload.name.strip().split())
+            if payload.name is not None
+            else " ".join(str(existing["name"]).strip().split())
+        )
+        _ensure_unique_wallet_name(
+            conn,
+            user_id=int(current_user["id"]),
+            name=next_name,
+            exclude_wallet_id=wallet_id,
+        )
         next_cat = payload.category.strip() if payload.category is not None else existing["category"]
         next_desc = (
             payload.description.strip()
@@ -188,14 +234,20 @@ def update_wallet(
         else:
             next_target = float(existing["target_amount"])
 
-        conn.execute(
-            """
-            UPDATE wallets
-            SET name = ?, category = ?, description = ?, target_amount = ?, accent = ?, updated_at = ?
-            WHERE id = ? AND user_id = ?
-            """,
-            (next_name, next_cat, next_desc, next_target, next_accent, now_iso, wallet_id, current_user["id"]),
-        )
+        try:
+            conn.execute(
+                """
+                UPDATE wallets
+                SET name = ?, category = ?, description = ?, target_amount = ?, accent = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (next_name, next_cat, next_desc, next_target, next_accent, now_iso, wallet_id, current_user["id"]),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=DUPLICATE_WALLET_NAME_DETAIL,
+            ) from exc
         conn.execute(
             """
             UPDATE split_rules

@@ -87,9 +87,56 @@ function evaluateFacePlacement(detections, videoWidth, videoHeight) {
   };
 }
 
+function stopTracksOnStream(stream) {
+  if (!stream) return;
+  stream.getTracks().forEach((track) => {
+    try {
+      track.stop();
+    } catch {
+      // Ignore already-ended tracks
+    }
+  });
+}
+
+async function attachStreamToVideo(videoEl, stream) {
+  if (!videoEl || !stream) return false;
+  if (videoEl.srcObject !== stream) {
+    videoEl.srcObject = stream;
+  }
+
+  if (videoEl.readyState < 1) {
+    await new Promise((resolve) => {
+      let settled = false;
+      const timerId = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        videoEl.removeEventListener("loadedmetadata", finish);
+        videoEl.removeEventListener("error", finish);
+        resolve();
+      }, 1500);
+
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timerId);
+        videoEl.removeEventListener("loadedmetadata", finish);
+        videoEl.removeEventListener("error", finish);
+        resolve();
+      };
+
+      videoEl.addEventListener("loadedmetadata", finish, { once: true });
+      videoEl.addEventListener("error", finish, { once: true });
+    });
+  }
+
+  if (videoEl.srcObject !== stream) return false;
+  await videoEl.play().catch(() => {});
+  return videoEl.srcObject === stream;
+}
+
 /**
  * Manages front-facing camera permission/stream, real-time MediaPipe face detection,
- * oval frame validation, JPEG snapshot capture, and retake state.
+ * oval frame validation, JPEG snapshot capture, cleanup, and reliable retake restarts.
  */
 export function useFaceDetectionCamera() {
   const videoRef = useRef(null);
@@ -97,6 +144,8 @@ export function useFaceDetectionCamera() {
   const streamRef = useRef(null);
   const rafRef = useRef(null);
   const lastDetectTsRef = useRef(0);
+  const requestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
 
   const [cameraState, setCameraState] = useState("initializing"); // initializing | ready | error
   const [cameraError, setCameraError] = useState("");
@@ -107,30 +156,44 @@ export function useFaceDetectionCamera() {
   const [previewDataUrl, setPreviewDataUrl] = useState("");
   const [retryToken, setRetryToken] = useState(0);
 
-  const stopCameraStream = useCallback(() => {
+  const stopDetectionLoop = useCallback(() => {
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
+  }, []);
+
+  const stopCameraStream = useCallback(() => {
+    stopDetectionLoop();
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
+      stopTracksOnStream(streamRef.current);
       streamRef.current = null;
     }
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+  }, [stopDetectionLoop]);
+
+  const attachVideoRef = useCallback((node) => {
+    videoRef.current = node;
+    if (node && streamRef.current && node.srcObject !== streamRef.current) {
+      void attachStreamToVideo(node, streamRef.current);
+    }
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    mountedRef.current = true;
+    const seq = ++requestSeqRef.current;
 
     async function initCameraAndDetector() {
+      stopCameraStream();
       setCameraState("initializing");
       setCameraError("");
       setIsValidFace(false);
       setFaceCount(0);
       setFaceStatus("initializing");
       setStatusMessage("Starting camera & face detector...");
+      lastDetectTsRef.current = 0;
 
       if (!navigator.mediaDevices?.getUserMedia) {
         setCameraState("error");
@@ -163,8 +226,8 @@ export function useFaceDetectionCamera() {
               ),
         ]);
 
-        if (cancelled) {
-          stream.getTracks().forEach((track) => track.stop());
+        if (!mountedRef.current || seq !== requestSeqRef.current) {
+          stopTracksOnStream(stream);
           if (!detectorRef.current && detector) {
             detector.close?.();
           }
@@ -175,15 +238,20 @@ export function useFaceDetectionCamera() {
         streamRef.current = stream;
 
         if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
+          await attachStreamToVideo(videoRef.current, stream);
+        }
+
+        if (!mountedRef.current || seq !== requestSeqRef.current) {
+          return;
         }
 
         setCameraState("ready");
+        setFaceCount(0);
         setFaceStatus("none");
+        setIsValidFace(false);
         setStatusMessage("Position your face inside the frame");
       } catch (err) {
-        if (cancelled) return;
+        if (!mountedRef.current || seq !== requestSeqRef.current) return;
         stopCameraStream();
         setCameraState("error");
         const message =
@@ -202,27 +270,33 @@ export function useFaceDetectionCamera() {
     initCameraAndDetector();
 
     return () => {
-      cancelled = true;
+      requestSeqRef.current += 1;
       stopCameraStream();
     };
   }, [retryToken, stopCameraStream]);
 
   useEffect(() => {
     return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+      stopCameraStream();
       if (detectorRef.current) {
         detectorRef.current.close?.();
         detectorRef.current = null;
       }
     };
-  }, []);
+  }, [stopCameraStream]);
 
   useEffect(() => {
     if (cameraState !== "ready" || previewDataUrl) {
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
+      stopDetectionLoop();
       return undefined;
+    }
+
+    const videoEl = videoRef.current;
+    const stream = streamRef.current;
+    if (videoEl && stream && videoEl.srcObject !== stream) {
+      void attachStreamToVideo(videoEl, stream);
     }
 
     let cancelled = false;
@@ -239,6 +313,7 @@ export function useFaceDetectionCamera() {
         video.readyState >= 2 &&
         video.videoWidth > 0 &&
         video.videoHeight > 0 &&
+        !video.paused &&
         now - lastDetectTsRef.current >= DETECTION_INTERVAL_MS
       ) {
         lastDetectTsRef.current = now;
@@ -265,12 +340,9 @@ export function useFaceDetectionCamera() {
 
     return () => {
       cancelled = true;
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
+      stopDetectionLoop();
     };
-  }, [cameraState, previewDataUrl]);
+  }, [cameraState, previewDataUrl, stopDetectionLoop]);
 
   const captureSnapshot = useCallback(() => {
     const video = videoRef.current;
@@ -287,24 +359,39 @@ export function useFaceDetectionCamera() {
 
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL("image/jpeg", 0.88);
+    requestSeqRef.current += 1;
+    stopCameraStream();
     setPreviewDataUrl(dataUrl);
     return dataUrl;
-  }, [cameraState, isValidFace]);
+  }, [cameraState, isValidFace, stopCameraStream]);
 
   const retake = useCallback(() => {
+    requestSeqRef.current += 1;
+    stopCameraStream();
+    lastDetectTsRef.current = 0;
     setPreviewDataUrl("");
+    setCameraError("");
     setIsValidFace(false);
-    setFaceStatus("none");
-    setStatusMessage("Position your face inside the frame");
-  }, []);
+    setFaceCount(0);
+    setFaceStatus("initializing");
+    setStatusMessage("Restarting camera & face detector...");
+    setCameraState("initializing");
+    setRetryToken((prev) => prev + 1);
+  }, [stopCameraStream]);
 
   const retryCamera = useCallback(() => {
+    requestSeqRef.current += 1;
+    stopCameraStream();
+    lastDetectTsRef.current = 0;
     setPreviewDataUrl("");
+    setCameraError("");
+    setIsValidFace(false);
+    setFaceCount(0);
     setRetryToken((prev) => prev + 1);
-  }, []);
+  }, [stopCameraStream]);
 
   return {
-    videoRef,
+    videoRef: attachVideoRef,
     cameraState,
     cameraError,
     faceCount,
@@ -315,5 +402,6 @@ export function useFaceDetectionCamera() {
     captureSnapshot,
     retake,
     retryCamera,
+    stopCamera: stopCameraStream,
   };
 }

@@ -2,7 +2,11 @@ import { useState } from "react";
 import CurrencyInput from "../CurrencyInput";
 import Modal from "../Modal";
 import { AuthAlert } from "../auth/AuthFormFields";
-import { WALLET_ACCENT_OPTIONS } from "../../pages/dashboard/dashboardData";
+import {
+  WALLET_ACCENT_OPTIONS,
+  findDuplicateWallet,
+  normalizeWalletName,
+} from "../../pages/dashboard/dashboardData";
 import { formatMoneyInput, parseMoneyInput } from "../../utils/currency";
 
 const WALLET_CATEGORIES = [
@@ -22,6 +26,7 @@ const WALLET_CATEGORIES = [
 export default function CreateWalletModal({
   isOpen,
   initialWallet,
+  existingWallets = [],
   onClose,
   onCreate,
   onCreateAndRule,
@@ -56,9 +61,23 @@ export default function CreateWalletModal({
     WALLET_ACCENT_OPTIONS.find((item) => item.id === accent) ??
     WALLET_ACCENT_OPTIONS[0];
 
+  const normalizedName = normalizeWalletName(name);
+  const duplicateWallet = findDuplicateWallet(
+    existingWallets,
+    normalizedName,
+    initialWallet?.id ?? null,
+  );
+  const duplicateNameError = duplicateWallet
+    ? "You already have a wallet with this name. Please choose a different name."
+    : "";
+
   const handleSave = async (triggerRuleFlow) => {
-    if (!name.trim()) {
+    if (!normalizedName) {
       setError("Wallet name is required.");
+      return;
+    }
+    if (duplicateWallet) {
+      setError(duplicateNameError);
       return;
     }
 
@@ -72,7 +91,7 @@ export default function CreateWalletModal({
 
     const payload = {
       id: initialWallet?.id,
-      name: name.trim(),
+      name: normalizedName,
       category,
       description: description.trim(),
       targetAmount: hasTargetValue ? parsedTarget : 0,
@@ -144,9 +163,24 @@ export default function CreateWalletModal({
                 setName(e.target.value);
                 if (error) setError("");
               }}
+              aria-invalid={Boolean(duplicateNameError)}
+              aria-describedby={duplicateNameError ? "create-wallet-name-error" : undefined}
               placeholder="e.g Children school fees"
-              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20 disabled:bg-gray-50"
+              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition disabled:bg-gray-50 ${
+                duplicateNameError
+                  ? "border-red-300 focus:border-red-500 focus:ring-2 focus:ring-red-500/20"
+                  : "border-gray-200 focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+              }`}
             />
+            {duplicateNameError && (
+              <p
+                id="create-wallet-name-error"
+                role="alert"
+                className="mt-1 text-xs text-red-600"
+              >
+                {duplicateNameError}
+              </p>
+            )}
           </div>
 
           <div>
@@ -256,16 +290,16 @@ export default function CreateWalletModal({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
               type="submit"
-              disabled={submitting}
-              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 disabled:opacity-60 cursor-pointer"
+              disabled={submitting || Boolean(duplicateNameError)}
+              className="w-full rounded-xl border border-[#D0D5DD] bg-white py-2.5 text-sm font-medium text-[#344054] transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
             >
               {submitting ? "Saving..." : "Save"}
             </button>
             <button
               type="button"
-              disabled={submitting}
+              disabled={submitting || Boolean(duplicateNameError)}
               onClick={() => handleSave(true)}
-              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
+              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
             >
               {isEditing ? "Save & Edit Rule" : "Create Rule"}
             </button>

@@ -97,6 +97,17 @@ class BankResolveRequest(BaseModel):
     account_number: str = Field(pattern=r"^\d{10}$")
 
 
+def _normalize_wallet_name(value: object) -> object:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return value
+    normalized = " ".join(value.strip().split())
+    if not normalized:
+        raise ValueError("Wallet name is required.")
+    return normalized
+
+
 class WalletCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     category: str = Field(min_length=1, max_length=60)
@@ -104,6 +115,11 @@ class WalletCreateRequest(BaseModel):
     no_target: bool = False
     description: str = Field(default="", max_length=250)
     accent: Literal["green", "red", "purple", "blue"] = "green"
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def normalize_name(cls, v: object) -> object:
+        return _normalize_wallet_name(v)
 
 
 class WalletUpdateRequest(BaseModel):
@@ -113,6 +129,11 @@ class WalletUpdateRequest(BaseModel):
     no_target: bool | None = None
     description: str | None = Field(default=None, max_length=250)
     accent: Literal["green", "red", "purple", "blue"] | None = None
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def normalize_name(cls, v: object) -> object:
+        return _normalize_wallet_name(v)
 
 
 class WalletMoveRequest(BaseModel):

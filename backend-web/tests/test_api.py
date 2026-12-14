@@ -1976,6 +1976,122 @@ class PaySplitApiTestCase(unittest.TestCase):
             self.assertIsInstance(body["allocationBreakdown"], list)
             self.assertEqual(body["cashFlowTotal"], 0.0)
 
+    def test_unique_wallet_names_per_user_and_normalization(self):
+        # User A signs up & verifies
+        s1 = requests.post(
+            f"{self.base_url}/api/auth/signup",
+            json={
+                "first_name": "Wallet",
+                "last_name": "OwnerOne",
+                "email": "wallet.owner1@example.com",
+                "password": "Password123!",
+            },
+            timeout=5,
+        )
+        self.assertEqual(s1.status_code, 201)
+        v1 = requests.post(
+            f"{self.base_url}/api/auth/verify-otp",
+            json={
+                "email": "wallet.owner1@example.com",
+                "code": s1.json()["devOtp"],
+                "purpose": "signup",
+            },
+            timeout=5,
+        )
+        self.assertEqual(v1.status_code, 200)
+        headers1 = {"Authorization": f"Bearer {v1.json()['accessToken']}"}
+
+        # User B signs up & verifies
+        s2 = requests.post(
+            f"{self.base_url}/api/auth/signup",
+            json={
+                "first_name": "Wallet",
+                "last_name": "OwnerTwo",
+                "email": "wallet.owner2@example.com",
+                "password": "Password123!",
+            },
+            timeout=5,
+        )
+        self.assertEqual(s2.status_code, 201)
+        v2 = requests.post(
+            f"{self.base_url}/api/auth/verify-otp",
+            json={
+                "email": "wallet.owner2@example.com",
+                "code": s2.json()["devOtp"],
+                "purpose": "signup",
+            },
+            timeout=5,
+        )
+        self.assertEqual(v2.status_code, 200)
+        headers2 = {"Authorization": f"Bearer {v2.json()['accessToken']}"}
+
+        # Whitespace-only wallet name is rejected
+        blank_res = requests.post(
+            f"{self.base_url}/api/wallets",
+            headers=headers1,
+            json={"name": "   ", "category": "Savings"},
+            timeout=5,
+        )
+        self.assertEqual(blank_res.status_code, 422)
+
+        # Create wallet with extra spaces -> normalized name persisted
+        w1_res = requests.post(
+            f"{self.base_url}/api/wallets",
+            headers=headers1,
+            json={"name": "  Emergency   Fund  ", "category": "Emergency"},
+            timeout=5,
+        )
+        self.assertEqual(w1_res.status_code, 201, w1_res.text)
+        w1 = w1_res.json()["wallet"]
+        self.assertEqual(w1["name"], "Emergency Fund")
+
+        # Duplicate create (different case & spacing) -> 409 Conflict
+        dup_res = requests.post(
+            f"{self.base_url}/api/wallets",
+            headers=headers1,
+            json={"name": "emergency   fund", "category": "Savings"},
+            timeout=5,
+        )
+        self.assertEqual(dup_res.status_code, 409, dup_res.text)
+        self.assertIn("already have a wallet", dup_res.json()["detail"].lower())
+
+        # Create second distinct wallet, then fail renaming it to existing name
+        w2_res = requests.post(
+            f"{self.base_url}/api/wallets",
+            headers=headers1,
+            json={"name": "Rent", "category": "Rent"},
+            timeout=5,
+        )
+        self.assertEqual(w2_res.status_code, 201)
+        w2_id = w2_res.json()["wallet"]["id"]
+
+        rename_conflict = requests.patch(
+            f"{self.base_url}/api/wallets/{w2_id}",
+            headers=headers1,
+            json={"name": "EMERGENCY FUND"},
+            timeout=5,
+        )
+        self.assertEqual(rename_conflict.status_code, 409, rename_conflict.text)
+
+        # Renaming same wallet only by casing succeeds
+        self_rename = requests.patch(
+            f"{self.base_url}/api/wallets/{w1['id']}",
+            headers=headers1,
+            json={"name": "emergency fund"},
+            timeout=5,
+        )
+        self.assertEqual(self_rename.status_code, 200, self_rename.text)
+        self.assertEqual(self_rename.json()["wallet"]["name"], "emergency fund")
+
+        # Different user can still use the exact same wallet name
+        other_user_wallet = requests.post(
+            f"{self.base_url}/api/wallets",
+            headers=headers2,
+            json={"name": "Emergency Fund", "category": "Emergency"},
+            timeout=5,
+        )
+        self.assertEqual(other_user_wallet.status_code, 201, other_user_wallet.text)
+
 
 if __name__ == "__main__":
     unittest.main()

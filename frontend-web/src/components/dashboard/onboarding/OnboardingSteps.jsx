@@ -643,6 +643,7 @@ export function BiometricLivenessStep({ onCapture }) {
     captureSnapshot,
     retake,
     retryCamera,
+    stopCamera,
   } = useFaceDetectionCamera();
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
@@ -666,6 +667,7 @@ export function BiometricLivenessStep({ onCapture }) {
     setSubmitError("");
     try {
       await onCapture?.(previewDataUrl);
+      stopCamera();
     } catch (err) {
       setSubmitError(err?.message || "Face verification failed. Please retake and try again.");
     } finally {
@@ -777,7 +779,7 @@ export function BiometricLivenessStep({ onCapture }) {
             type="button"
             disabled={submitting}
             onClick={handleRetake}
-            className="min-h-[44px] rounded-xl border border-[#D0D5DD] bg-white py-3 text-sm font-medium text-[#344054] transition hover:bg-[#F9FAFB] disabled:opacity-60 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] w-full rounded-xl border border-[#D0D5DD] bg-white px-4 py-3 text-sm font-medium text-[#344054] transition hover:bg-[#F9FAFB] disabled:opacity-60 cursor-pointer"
           >
             Retake
           </button>

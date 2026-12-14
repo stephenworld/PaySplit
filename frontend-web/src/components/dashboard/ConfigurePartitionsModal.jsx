@@ -9,7 +9,9 @@ import {
   PAYDAY_OPTIONS,
   WALLET_ACCENT_OPTIONS,
   computeRuleMonthlyAmount,
+  findDuplicateWallet,
   formatNaira,
+  normalizeWalletName,
 } from "../../pages/dashboard/dashboardData";
 import { formatMoneyInput, parseMoneyInput } from "../../utils/currency";
 
@@ -148,6 +150,10 @@ export default function ConfigurePartitionsModal({
   const walletChoices = createdWallet
     ? [createdWallet, ...existingWallets.filter((w) => w.id !== createdWallet.id)]
     : existingWallets;
+  const duplicateWallet = findDuplicateWallet(walletChoices, walletName);
+  const duplicateWalletError = duplicateWallet
+    ? "You already have a wallet with this name. Please choose a different name."
+    : "";
   const beneficiaryChoices = createdBeneficiary
     ? [
         createdBeneficiary,
@@ -216,8 +222,13 @@ export default function ConfigurePartitionsModal({
 
   const handleStep3Submit = async (e) => {
     e.preventDefault();
-    if (!walletName.trim()) {
+    const cleanWalletName = normalizeWalletName(walletName);
+    if (!cleanWalletName) {
       setError("Wallet name is required.");
+      return;
+    }
+    if (duplicateWallet) {
+      setError(duplicateWalletError);
       return;
     }
     const targetNum = parseMoneyInput(walletTarget);
@@ -230,7 +241,7 @@ export default function ConfigurePartitionsModal({
     setError("");
     try {
       const created = await onCreateWallet?.({
-        name: walletName.trim(),
+        name: cleanWalletName,
         category: walletCategory,
         targetAmount: noTarget ? 0 : targetNum,
         noTarget,
@@ -800,9 +811,24 @@ export default function ConfigurePartitionsModal({
                   setWalletName(e.target.value);
                   if (error) setError("");
                 }}
+                aria-invalid={Boolean(duplicateWalletError)}
+                aria-describedby={duplicateWalletError ? "wizard-wallet-name-error" : undefined}
                 placeholder="e.g Children school fees"
-                className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-gray-400 outline-none transition ${
+                  duplicateWalletError
+                    ? "border-red-300 focus:border-red-500 focus:ring-2 focus:ring-red-500/20"
+                    : "border-gray-200 focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+                }`}
               />
+              {duplicateWalletError && (
+                <p
+                  id="wizard-wallet-name-error"
+                  role="alert"
+                  className="mt-1 text-xs text-red-600"
+                >
+                  {duplicateWalletError}
+                </p>
+              )}
             </div>
 
             <div>
@@ -908,8 +934,8 @@ export default function ConfigurePartitionsModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
-              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:opacity-60 cursor-pointer"
+              disabled={submitting || Boolean(duplicateWalletError)}
+              className="w-full rounded-xl bg-[#33A7F5] py-2.5 text-sm font-medium text-white transition hover:bg-[#2696e3] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
             >
               {submitting ? "Saving..." : "Next"}
             </button>

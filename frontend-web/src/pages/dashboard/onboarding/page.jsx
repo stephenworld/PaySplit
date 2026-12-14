@@ -13,12 +13,6 @@ import {
 import { onboardingService } from "../../../services/onboardingService";
 import { KYC_STATUS_META, ONBOARDING_STEPS } from "../dashboardData";
 
-function maskPhone(phone) {
-  const digits = String(phone || "").replace(/\D/g, "");
-  if (digits.length < 2) return "";
-  return `*********${digits.slice(-2)}`;
-}
-
 export default function Onboarding() {
   const navigate = useNavigate();
   const { dashboardState, realtimeVersion = 0, refreshDashboard } = useOutletContext();
@@ -450,7 +444,7 @@ export default function Onboarding() {
       <VerifyIdentityOtpModal
         isOpen={verifyOtpOpen}
         methodLabel={activeMethodLabel}
-        verificationTarget={maskPhone(draft.phone) || user?.email}
+        verificationTarget={user?.email || ""}
         onClose={() => setVerifyOtpOpen(false)}
         onVerifyCode={handleVerifyIdentityCode}
         onResendCode={() =>

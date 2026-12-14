@@ -74,11 +74,13 @@ export default function AdminLoginPage() {
     setResetError("");
     setResetStatus("");
     try {
-      const res = await authService.forgotPassword({ email: resetEmail.trim() });
+      const targetEmail = resetEmail.trim();
+      const res = await authService.forgotPassword({ email: targetEmail });
       setResetSent(true);
       setResetStatus(
-        res?.message ||
-          "If an admin account exists for this email, reset instructions have been sent.",
+        res?.message
+          ? `${String(res.message).replace(/\.$/, "")} (target: ${targetEmail}).`
+          : `If an admin account exists for ${targetEmail}, reset instructions have been sent.`,
       );
     } catch (err) {
       setResetError(err?.message || "Unable to send reset instructions.");
@@ -226,9 +228,17 @@ export default function AdminLoginPage() {
           {resetSent ? "Enter Reset Code" : "Reset Admin Password"}
         </h2>
         <p className="mt-1 text-center text-xs sm:text-sm text-[#667085]">
-          {resetSent
-            ? "Enter the 6-digit code sent to your email and your new password."
-            : "We will send password reset instructions to your administrator email."}
+          {resetSent ? (
+            <>
+              Enter the 6-digit code sent to{" "}
+              <span className="font-medium text-[#344054]">
+                {resetEmail.trim() || "your administrator email"}
+              </span>{" "}
+              and your new password.
+            </>
+          ) : (
+            "We will send password reset instructions to your administrator email."
+          )}
         </p>
 
         <AuthAlert variant="error" message={resetError} />

@@ -477,6 +477,13 @@ def complete_liveness_verification(
         if liveness_res.get("imageBytes"):
             conn.execute(
                 """
+                DELETE FROM kyc_documents
+                WHERE user_id = ? AND method = 'liveness_selfie'
+                """,
+                (user_id,),
+            )
+            conn.execute(
+                """
                 INSERT INTO kyc_documents (
                     user_id, method, file_name, content_type, file_size, data_base64, status, created_at
                 )

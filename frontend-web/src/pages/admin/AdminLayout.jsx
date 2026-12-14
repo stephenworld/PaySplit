@@ -85,7 +85,7 @@ export default function AdminLayout() {
         }}
       />
 
-      <main className="pb-24 md:pb-10">
+      <main data-scroll-container="main" className="pb-24 md:pb-10">
         <Outlet
           context={{
             adminUser: user,

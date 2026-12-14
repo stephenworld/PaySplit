@@ -223,3 +223,28 @@ export function computeCashFlowAxisScale(series = [], showWallets = true, showBe
     ],
   };
 }
+
+export function normalizeWalletName(name) {
+  return String(name ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+export function findDuplicateWallet(
+  wallets = [],
+  rawName = "",
+  excludeWalletId = null,
+) {
+  const normalized = normalizeWalletName(rawName).toLowerCase();
+  if (!normalized) return null;
+  return (
+    (wallets || []).find(
+      (wallet) =>
+        wallet &&
+        (excludeWalletId === null ||
+          excludeWalletId === undefined ||
+          String(wallet.id) !== String(excludeWalletId)) &&
+        normalizeWalletName(wallet.name).toLowerCase() === normalized,
+    ) || null
+  );
+}

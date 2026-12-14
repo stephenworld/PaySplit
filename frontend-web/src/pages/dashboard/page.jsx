@@ -283,7 +283,7 @@ export default function Dashboard() {
         }}
       />
 
-      <main className="pb-24 md:pb-0">
+      <main data-scroll-container="main" className="pb-24 md:pb-0">
         {isLoading ? (
           <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-8 sm:px-6 lg:px-10">
             <div className="h-36 animate-pulse rounded-2xl bg-gray-200" />

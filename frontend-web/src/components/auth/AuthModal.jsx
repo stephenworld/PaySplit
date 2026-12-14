@@ -337,9 +337,10 @@ export default function AuthModal({
     );
     if (!ok) return;
 
+    const targetEmail = formData.email.trim();
     setForgotSent(true);
     setStatusMessage(
-      `If an account exists for ${formData.email.trim()}, reset instructions have been sent.`,
+      `If an account exists for ${targetEmail}, a 6-digit reset code has been sent to ${targetEmail}.`,
     );
     onSuccess?.({ mode: "forgot-password", data, formData });
   };
@@ -409,15 +410,20 @@ export default function AuthModal({
     setOtp(EMPTY_OTP());
     setFieldErrors({});
     setResendCooldown(RESEND_COOLDOWN_SECONDS);
+    const targetEmail = registrationEmail || "your registration email";
     setStatusMessage(
       data && typeof data === "object" && data.message
-        ? String(data.message)
-        : "A new verification code has been sent.",
+        ? `${String(data.message).replace(/\.$/, "")} (sent to ${targetEmail}).`
+        : `A new 6-digit verification code has been sent to ${targetEmail}.`,
     );
     verifyFirstDigitRef.current?.focus();
   };
 
-  const displayEmail = formData.email.trim() || "your email";
+  const registrationEmail =
+    formData.email.trim() ||
+    authResult?.user?.email ||
+    authResult?.email ||
+    "";
   const displayName = formData.firstName.trim() || "there";
   const modalWidthClass =
     activeMode === "welcome"
@@ -667,9 +673,17 @@ export default function AuthModal({
             {forgotSent ? "Check your email" : "Forgot password?"}
           </h2>
           <p className="mt-1 text-center text-xs sm:text-sm text-[#667085]">
-            {forgotSent
-              ? "Follow the instructions we sent to reset your password."
-              : "No worries, we'll send you reset instructions."}
+            {forgotSent ? (
+              <>
+                Follow the instructions sent to{" "}
+                <span className="font-medium text-[#344054]">
+                  {registrationEmail || "your registration email"}
+                </span>
+                .
+              </>
+            ) : (
+              "No worries, we'll send you reset instructions."
+            )}
           </p>
 
           <AuthAlert variant="error" message={activeError} />
@@ -796,7 +810,9 @@ export default function AuthModal({
           </h2>
           <p className="mt-1 text-center text-xs sm:text-sm text-[#667085]">
             We&apos;ve sent a code to{" "}
-            <span className="font-medium text-[#344054]">{displayEmail}</span>
+            <span className="font-medium text-[#344054]">
+              {registrationEmail || "your registration email"}
+            </span>
           </p>
 
           <AuthAlert variant="error" message={activeError} />

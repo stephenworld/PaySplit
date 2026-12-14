@@ -66,10 +66,14 @@ export function VerifyIdentityOtpModal({
       const res = await onResendCode?.();
       setDigits(EMPTY_OTP());
       setCooldown(30);
+      const deliveredTo =
+        (res && typeof res === "object" && res.email) ||
+        verificationTarget ||
+        "your registration email";
       setStatusMessage(
         res?.message
-          ? String(res.message)
-          : "A new verification code has been sent.",
+          ? `${String(res.message).replace(/\.$/, "")} (sent to ${deliveredTo}).`
+          : `A new 6-digit verification code has been sent to ${deliveredTo}.`,
       );
       firstInputRef.current?.focus();
     } catch (err) {
@@ -91,7 +95,7 @@ export function VerifyIdentityOtpModal({
         <p className="mt-1 text-xs sm:text-sm text-[#667085]">
           We&apos;ve sent a code to{" "}
           <span className="font-medium text-[#344054]">
-            {verificationTarget || "your registered email"}
+            {verificationTarget || "your registration email"}
           </span>
         </p>
       </div>
@@ -128,7 +132,7 @@ export function VerifyIdentityOtpModal({
           loadingText="Verifying..."
           className="mt-6"
         >
-          Verify {methodLabel} phone number
+          Verify {methodLabel} code
         </AuthSubmitButton>
       </form>
     </Modal>
